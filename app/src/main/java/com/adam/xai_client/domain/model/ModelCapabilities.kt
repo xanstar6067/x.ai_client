@@ -2,6 +2,31 @@ package com.adam.xai_client.domain.model
 
 private const val IMAGE_2_MODEL = "grok-imagine-image-2.0"
 private const val VIDEO_15_MODEL = "grok-imagine-video-1.5"
+const val GROK_43_MODEL_ID = "grok-4.3"
+const val GROK_43_MODEL_NAME = "Grok 4.3"
+
+// Retired IDs and their documented aliases in the xAI Management API model list.
+// https://docs.grok.com/developers/migration/may-15-retirement
+private val grok43Redirects = setOf(
+    "grok-3",
+    "grok-3-latest",
+    "grok-3-beta",
+    "grok-3-fast",
+    "grok-3-fast-latest",
+    "grok-3-fast-beta",
+    "grok-4-0709",
+    "grok-4",
+    "grok-4-latest",
+    "grok-4-fast-reasoning",
+    "grok-4-fast-non-reasoning",
+    "grok-4-1-fast-reasoning",
+    "grok-4-1-fast-non-reasoning"
+)
+
+fun String?.redirectsToGrok43(): Boolean = this?.lowercase() in grok43Redirects
+
+fun String?.isGrok43Model(): Boolean =
+    equals(GROK_43_MODEL_ID, ignoreCase = true) || equals("$GROK_43_MODEL_ID-latest", ignoreCase = true)
 
 fun String?.isGrok47Model(): Boolean = isModelFamily("grok-4.7")
 

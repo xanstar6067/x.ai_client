@@ -57,20 +57,33 @@ fun estimatedTokenUsageCostMicros(
     imageTokens: Int,
     model: AiModel?
 ): Long {
-    if (model == null) return 0L
+    val pricedModel = model?.withLongContextPricing(promptTokens) ?: return 0L
     val cached = cachedTokens.coerceAtMost(promptTokens).coerceAtLeast(0)
     val image = imageTokens.coerceAtMost(promptTokens - cached).coerceAtLeast(0)
     val uncachedTextInput = (promptTokens - cached - image).coerceAtLeast(0)
-    return tokensCostMicros(uncachedTextInput, model.promptTextTokenPrice) +
-        tokensCostMicros(cached, model.cachedPromptTextTokenPrice) +
-        tokensCostMicros(image, model.promptImageTokenPrice ?: model.promptTextTokenPrice) +
-        tokensCostMicros(completionTokens, model.completionTextTokenPrice)
+    return tokensCostMicros(uncachedTextInput, pricedModel.promptTextTokenPrice) +
+        tokensCostMicros(cached, pricedModel.cachedPromptTextTokenPrice) +
+        tokensCostMicros(image, pricedModel.promptImageTokenPrice ?: pricedModel.promptTextTokenPrice) +
+        tokensCostMicros(completionTokens, pricedModel.completionTextTokenPrice)
 }
 
 fun estimatedPromptCostMicros(
     promptTokens: Int,
     model: AiModel?
-): Long = tokensCostMicros(promptTokens.coerceAtLeast(0), model?.promptTextTokenPrice)
+): Long = tokensCostMicros(promptTokens, model?.withLongContextPricing(promptTokens)?.promptTextTokenPrice)
+
+fun AiModel.withChatTokenPricing(requestModelId: String): AiModel =
+    (if (requestModelId.redirectsToGrok43()) AiModel(id = GROK_43_MODEL_ID) else this)
+        .withKnownTokenPricingFallback()
+
+private fun AiModel.withLongContextPricing(promptTokens: Int): AiModel {
+    if (promptTokens < 200_000 || !id.isGrok43Model()) return this
+    return copy(
+        promptTextTokenPrice = 25_000,
+        cachedPromptTextTokenPrice = 4_000,
+        completionTextTokenPrice = 50_000
+    )
+}
 
 fun AiModel.withKnownTokenPricingFallback(): AiModel {
     val limits = XaiModelLimits.forModel(this) ?: XaiModelLimits.forModel(id) ?: return this

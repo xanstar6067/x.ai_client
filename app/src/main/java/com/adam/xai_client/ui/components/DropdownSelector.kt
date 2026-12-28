@@ -33,10 +33,11 @@ fun <T> DropdownSelector(
     optionLabel: (T) -> String,
     onOptionSelected: (T) -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    selectedLabel: String? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val selectedText = selectedOption?.let(optionLabel) ?: label
+    val selectedText = selectedLabel ?: selectedOption?.let(optionLabel) ?: label
     val openMenu = rememberHapticClick(UiHapticSignal.Selection) { expanded = true }
 
     OutlinedButton(

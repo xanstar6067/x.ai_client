@@ -14,6 +14,8 @@ import com.adam.xai_client.data.repository.RoleRepository
 import com.adam.xai_client.data.repository.SettingsRepository
 import com.adam.xai_client.domain.model.AiModel
 import com.adam.xai_client.domain.model.ChatModelSettings
+import com.adam.xai_client.domain.model.GROK_43_MODEL_ID
+import com.adam.xai_client.domain.model.GROK_43_MODEL_NAME
 import com.adam.xai_client.domain.model.Message
 import com.adam.xai_client.domain.model.MessageAttachment
 import com.adam.xai_client.domain.model.MessageAttachmentKind
@@ -22,12 +24,13 @@ import com.adam.xai_client.domain.model.ModelLimits
 import com.adam.xai_client.domain.model.ModelRole
 import com.adam.xai_client.domain.model.ReasoningEffort
 import com.adam.xai_client.domain.model.reasoningEffortOptions
+import com.adam.xai_client.domain.model.redirectsToGrok43
 import com.adam.xai_client.domain.model.XaiModelLimits
 import com.adam.xai_client.domain.model.estimatedPromptCostMicros
 import com.adam.xai_client.domain.model.isTextChatModel
 import com.adam.xai_client.domain.model.supportsFileAttachments
 import com.adam.xai_client.domain.model.supportsImageInput
-import com.adam.xai_client.domain.model.withKnownTokenPricingFallback
+import com.adam.xai_client.domain.model.withChatTokenPricing
 import com.adam.xai_client.domain.token.TokenCounter
 import com.adam.xai_client.domain.usecase.MessageSendFailedException
 import com.adam.xai_client.domain.usecase.SendMessageUseCase
@@ -81,7 +84,13 @@ data class ChatUiState(
     val isModelInfoOpen: Boolean = false,
     val isModelSettingsOpen: Boolean = false,
     val error: String? = null
-)
+) {
+    val redirectedFromModelId: String?
+        get() = selectedModelId?.takeIf { it.redirectsToGrok43() }
+
+    val requestModelLabel: String?
+        get() = if (redirectedFromModelId != null) GROK_43_MODEL_NAME else selectedModelId
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModel(
@@ -666,6 +675,7 @@ class ChatViewModel(
     }
 
     private fun limitsForModelId(modelId: String?): ModelLimits? {
+        if (modelId.redirectsToGrok43()) return XaiModelLimits.forModel(GROK_43_MODEL_ID)
         val model = modelId?.let { selected ->
             latestModels.firstOrNull { it.id == selected || selected in it.aliases }
         }
@@ -701,9 +711,10 @@ class ChatViewModel(
 
     private fun ChatUiState.withEstimatedNextPromptCost(): ChatUiState {
         val model = selectedModelId?.let { selected ->
-            latestModels.firstOrNull { it.id == selected || selected in it.aliases }
+            val catalogModel = latestModels.firstOrNull { it.id == selected || selected in it.aliases }
                 ?: AiModel(id = selected, name = selected, isEnabledForChat = true)
-        }?.withKnownTokenPricingFallback()
+            catalogModel.withChatTokenPricing(selected)
+        }
         val contextTokens = modelSettings.contextMessageLimit
             .takeIf { it > 0 }
             ?.let { limit -> messages.takeLast(limit).sumOf { it.tokenCount } }

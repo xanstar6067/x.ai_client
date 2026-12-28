@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.adam.xai_client.domain.model.Chat
+import com.adam.xai_client.domain.model.redirectsToGrok43
 import com.adam.xai_client.ui.components.SafeSnackbarHost
 import com.adam.xai_client.ui.components.TransientSnackbar
 import com.adam.xai_client.ui.haptics.UiHapticSignal
@@ -233,6 +234,13 @@ private fun ChatCard(
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 2
                 )
+                chat.selectedModelId?.takeIf { it.redirectsToGrok43() }?.let { modelId ->
+                    Text(
+                        text = modelId,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Text(
                     text = dateFormat.format(Date(chat.updatedAt)),
                     style = MaterialTheme.typography.bodySmall,

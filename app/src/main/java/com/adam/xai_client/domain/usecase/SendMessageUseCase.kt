@@ -16,7 +16,7 @@ import com.adam.xai_client.domain.model.MessageAttachment
 import com.adam.xai_client.domain.model.MessageAttachmentKind
 import com.adam.xai_client.domain.model.MessageRole
 import com.adam.xai_client.domain.model.estimatedTokenUsageCostMicros
-import com.adam.xai_client.domain.model.withKnownTokenPricingFallback
+import com.adam.xai_client.domain.model.withChatTokenPricing
 import com.adam.xai_client.domain.token.TokenCounter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
@@ -98,7 +98,7 @@ class SendMessageUseCase(
         settingsRepository.setLastSelectedModelId(modelId)
         settingsRepository.setLastSelectedRoleId(effectiveRoleId)
         val selectedModel = (modelRepository.getModel(modelId) ?: AiModel(id = modelId))
-            .withKnownTokenPricingFallback()
+            .withChatTokenPricing(modelId)
 
         val history = userMessageId?.let { chatRepository.getMessageLineage(targetChatId, it) }
             ?: chatRepository.getMessages(targetChatId)

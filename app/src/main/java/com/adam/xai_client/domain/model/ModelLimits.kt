@@ -73,6 +73,19 @@ object XaiModelLimits {
         )
     )
 
+    private val grok43 = ModelLimits(
+        contextWindowTokens = 1_000_000,
+        publicRateLimit = "Check your team limits in the Grok Console.",
+        inputPricePerMillion = "$1.25",
+        cachedInputPricePerMillion = "$0.20",
+        outputPricePerMillion = "$2.50",
+        sourceLabel = "Grok 4.3 model page",
+        sourceUrl = "https://docs.grok.com/developers/models/grok-4.3",
+        notes = listOf(
+            "From 200K input tokens, rates per 1M tokens are \$2.50 input, \$0.40 cached input, and \$5.00 output."
+        )
+    )
+
     private val grok47 = ModelLimits(
         contextWindowTokens = 500_000,
         publicRateLimit = "Check your team limits in the Grok Console.",
@@ -161,6 +174,7 @@ object XaiModelLimits {
     fun forModel(modelId: String?): ModelLimits? {
         val normalized = modelId.orEmpty().lowercase()
         return when {
+            modelId.isGrok43Model() -> grok43
             modelId.isGrok47Model() -> grok47
             modelId.isVideo15LiteModel() -> grokImagineVideo15Lite
             modelId.isVideo15Model() -> grokImagineVideo15

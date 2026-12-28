@@ -59,6 +59,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -82,6 +83,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.adam.xai_client.domain.model.AiModel
 import com.adam.xai_client.domain.model.ChatModelSettings
+import com.adam.xai_client.domain.model.GROK_43_MODEL_NAME
 import com.adam.xai_client.domain.model.Message
 import com.adam.xai_client.domain.model.MessageAttachment
 import com.adam.xai_client.domain.model.MessageAttachmentKind
@@ -232,10 +234,26 @@ fun ChatScreen(
                 models = state.availableModels,
                 roles = state.availableRoles,
                 selectedModelId = state.selectedModelId,
+                selectedModelLabel = state.requestModelLabel.takeIf { state.redirectedFromModelId != null },
                 selectedRoleId = state.selectedRoleId,
                 onModelSelected = onModelSelected,
                 onRoleSelected = onRoleSelected
             )
+            state.redirectedFromModelId?.let { originalModelId ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.tertiaryContainer
+                ) {
+                    Text(
+                        text = "API xAI перенаправляет запросы с $originalModelId на $GROK_43_MODEL_NAME. " +
+                            "Оценка стоимости рассчитана по тарифу $GROK_43_MODEL_NAME.",
+                        modifier = Modifier.padding(12.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
+                }
+            }
             if (state.isSending) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
@@ -325,7 +343,7 @@ fun ChatScreen(
 
     if (state.isModelInfoOpen) {
         ModelInfoDialog(
-            modelId = state.selectedModelId,
+            modelId = state.requestModelLabel,
             limits = state.selectedModelLimits,
             onDismiss = { onModelInfoOpenChange(false) }
         )
@@ -546,6 +564,7 @@ private fun ChatSelectors(
     models: List<AiModel>,
     roles: List<ModelRole>,
     selectedModelId: String?,
+    selectedModelLabel: String?,
     selectedRoleId: Long?,
     onModelSelected: (String) -> Unit,
     onRoleSelected: (Long) -> Unit
@@ -565,7 +584,8 @@ private fun ChatSelectors(
             selectedOption = selectedModel,
             optionLabel = { it.name },
             onOptionSelected = { onModelSelected(it.id) },
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f),
+            selectedLabel = selectedModelLabel
         )
         DropdownSelector(
             label = if (roles.isEmpty()) "Нет ролей" else "Роль",
