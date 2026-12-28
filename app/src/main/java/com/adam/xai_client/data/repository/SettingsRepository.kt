@@ -21,6 +21,10 @@ class SettingsRepository(
 
     suspend fun currentApiSettings(): ApiSettings = apiSettings.first()
 
+    suspend fun currentModelSeedVersion(): Long = settingsDataStore.currentModelSeedVersion()
+
+    suspend fun setModelSeedVersion(version: Long) = settingsDataStore.setModelSeedVersion(version)
+
     suspend fun saveApiSettings(apiKey: String, baseUrl: String) {
         settingsDataStore.saveApiSettings(apiKey = apiKey, baseUrl = baseUrl)
     }

@@ -34,6 +34,7 @@ import com.adam.xai_client.domain.model.AiModel
 import com.adam.xai_client.domain.model.ChatModelSettings
 import com.adam.xai_client.domain.model.GeneratedImage
 import com.adam.xai_client.domain.model.ImageGenerationOptions
+import com.adam.xai_client.domain.model.supportsImageQuality
 import com.adam.xai_client.domain.model.VideoGenerationOptions
 import com.adam.xai_client.domain.model.VideoGenerationProgress
 import io.ktor.client.HttpClient
@@ -260,6 +261,7 @@ class KtorXaiApiClient(
         options: ImageGenerationOptions
     ): GeneratedImage {
         val sourceImageUrl = options.sourceImageUrl?.trim().orEmpty()
+        val quality = options.quality.apiValue.takeIf { options.modelId.supportsImageQuality() }
         val path = if (sourceImageUrl.isBlank()) "/images/generations" else "/images/edits"
         val response = httpClient.post(endpoint(baseUrl, path)) {
             bearerAuth(apiKey)
@@ -271,7 +273,8 @@ class KtorXaiApiClient(
                         prompt = options.prompt,
                         n = 1,
                         aspectRatio = options.aspectRatio,
-                        resolution = options.resolution
+                        resolution = options.resolution,
+                        quality = quality
                     )
                 )
             } else {
@@ -281,7 +284,8 @@ class KtorXaiApiClient(
                         prompt = options.prompt,
                         image = ImageReferenceDto(url = sourceImageUrl),
                         aspectRatio = options.aspectRatio,
-                        resolution = options.resolution
+                        resolution = options.resolution,
+                        quality = quality
                     )
                 )
             }

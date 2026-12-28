@@ -26,5 +26,12 @@ data class ImageGenerationOptions(
     val prompt: String,
     val aspectRatio: String? = null,
     val resolution: String? = null,
-    val sourceImageUrl: String? = null
+    val sourceImageUrl: String? = null,
+    val quality: ImageQuality = ImageQuality.AUTO
 )
+
+enum class ImageQuality(val apiValue: String, val label: String) {
+    AUTO("auto", "Авто"),
+    LOW("low", "Низкое"),
+    MEDIUM("medium", "Среднее")
+}

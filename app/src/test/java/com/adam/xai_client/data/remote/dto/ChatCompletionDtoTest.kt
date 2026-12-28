@@ -1,6 +1,8 @@
 package com.adam.xai_client.data.remote.dto
 
 import com.adam.xai_client.domain.model.ChatModelSettings
+import com.adam.xai_client.domain.model.ReasoningEffort
+import com.adam.xai_client.domain.model.reasoningEffortOptions
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -11,6 +13,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatCompletionDtoTest {
+    @Test
+    fun `Grok 4 7 exposes and encodes all four supported reasoning levels`() {
+        val model = "grok-4.7-latest"
+        val levels = model.reasoningEffortOptions()
+        val requestValues = levels.map { effort ->
+            responsesRequestDto(
+                model = model,
+                messages = listOf(ApiChatMessage(role = "user", content = "Hello")),
+                stream = true,
+                settings = ChatModelSettings(reasoningEffort = effort)
+            ).reasoning?.effort
+        }
+
+        assertEquals(listOf("low", "medium", "high", "xhigh"), requestValues)
+        assertEquals(listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH), "grok-3-mini".reasoningEffortOptions())
+    }
+
     @Test
     fun `final chat completions chunk retains billed cost without choices`() {
         val chunk = Json.decodeFromString<ChatCompletionResponseDto>(

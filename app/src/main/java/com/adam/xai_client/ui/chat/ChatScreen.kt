@@ -89,6 +89,7 @@ import com.adam.xai_client.domain.model.MessageRole
 import com.adam.xai_client.domain.model.ModelLimits
 import com.adam.xai_client.domain.model.ModelRole
 import com.adam.xai_client.domain.model.ReasoningEffort
+import com.adam.xai_client.domain.model.reasoningEffortOptions
 import com.adam.xai_client.domain.model.XaiModelLimits
 import com.adam.xai_client.domain.model.toUsdCost
 import com.adam.xai_client.ui.components.DropdownSelector
@@ -937,8 +938,7 @@ private fun ModelSettingsDialog(
     val maxContext = limits?.contextWindowTokens ?: 131_072
     val normalizedModelId = modelId.orEmpty().lowercase()
     val isGrok420MultiAgent = normalizedModelId.startsWith("grok-4.20-multi-agent")
-    val supportsReasoningEffort = normalizedModelId.startsWith("grok-3-mini") || isGrok420MultiAgent
-    val reasoningEffortOptions = listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH)
+    val reasoningEffortOptions = modelId.reasoningEffortOptions()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -964,25 +964,19 @@ private fun ModelSettingsDialog(
                     DropdownSelector(
                         label = "Количество агентов",
                         options = reasoningEffortOptions,
-                        selectedOption = settings.reasoningEffort,
-                        optionLabel = { effort ->
-                            when {
-                                !isGrok420MultiAgent -> effort.label
-                                effort == ReasoningEffort.LOW || effort == ReasoningEffort.MEDIUM -> "4 агента"
-                                else -> "16 агентов"
-                            }
+                        selectedOption = when (settings.reasoningEffort) {
+                            ReasoningEffort.LOW, ReasoningEffort.MEDIUM -> ReasoningEffort.LOW
+                            ReasoningEffort.HIGH, ReasoningEffort.XHIGH -> ReasoningEffort.HIGH
+                            null -> null
+                        },
+                        optionLabel = {
+                            if (it == ReasoningEffort.LOW) "4 агента" else "16 агентов"
                         },
                         onOptionSelected = onReasoningEffortChange,
                         modifier = Modifier.fillMaxWidth()
                     )
                     TextButton(onClick = hapticReasoningReset) {
-                        Text(
-                            if (isGrok420MultiAgent) {
-                                "Сбросить выбор агентов"
-                            } else {
-                                "Сбросить глубину рассуждения"
-                            }
-                        )
+                        Text("Сбросить выбор агентов")
                     }
                 }
                 if (isGrok420MultiAgent) {
@@ -1039,18 +1033,12 @@ private fun ModelSettingsDialog(
                         onValueChange = onPresencePenaltyChange
                     )
                 }
-                if (supportsReasoningEffort && !isGrok420MultiAgent) {
+                if (reasoningEffortOptions.isNotEmpty() && !isGrok420MultiAgent) {
                     DropdownSelector(
-                        label = if (isGrok420MultiAgent) "Настройка агентов" else "Глубина рассуждения",
+                        label = "Глубина рассуждения",
                         options = reasoningEffortOptions,
                         selectedOption = settings.reasoningEffort,
-                        optionLabel = { effort ->
-                            when {
-                                !isGrok420MultiAgent -> effort.label
-                                effort == ReasoningEffort.LOW || effort == ReasoningEffort.MEDIUM -> "${effort.label} - 4 агента"
-                                else -> "${effort.label} - 16 агентов"
-                            }
-                        },
+                        optionLabel = { it.label },
                         onOptionSelected = onReasoningEffortChange,
                         modifier = Modifier.fillMaxWidth()
                     )

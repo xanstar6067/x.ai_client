@@ -16,8 +16,11 @@ object XaiModelLimits {
     private const val XAI_MODELS_URL = "https://docs.x.ai/developers/models"
     private const val XAI_LIMITS_URL = "https://docs.x.ai/developers/rate-limits"
     private const val XAI_IMAGE_MODEL_URL = "https://docs.x.ai/developers/models/grok-imagine-image"
-    private const val XAI_IMAGE_QUALITY_MODEL_URL = "https://docs.x.ai/developers/models/grok-imagine-image-quality"
+    private const val XAI_IMAGE_2_MODEL_URL = "https://docs.grok.com/developers/models/grok-imagine-image-2.0"
+    private const val XAI_IMAGE_QUALITY_MIGRATION_URL = "https://docs.grok.com/developers/migration/imagine-image-quality-nov-2"
     private const val XAI_VIDEO_MODEL_URL = "https://docs.x.ai/developers/models/grok-imagine-video"
+    private const val XAI_VIDEO_15_MODEL_URL = "https://docs.grok.com/developers/models/grok-imagine-video-1.5"
+    private const val XAI_VIDEO_15_LITE_MODEL_URL = "https://docs.grok.com/developers/models/grok-imagine-video-1.5-lite"
 
     private val grok3 = ModelLimits(
         contextWindowTokens = 131_072,
@@ -70,6 +73,20 @@ object XaiModelLimits {
         )
     )
 
+    private val grok47 = ModelLimits(
+        contextWindowTokens = 500_000,
+        publicRateLimit = "Check your team limits in the Grok Console.",
+        inputPricePerMillion = "$2.00",
+        cachedInputPricePerMillion = "$0.50",
+        outputPricePerMillion = "$6.00",
+        sourceLabel = "Grok 4.7 model page",
+        sourceUrl = "https://docs.grok.com/developers/models/grok-4.7",
+        notes = listOf(
+            "The listed token prices are for standard context. Requests over 200K input tokens use long-context pricing.",
+            "Reasoning effort: low, medium, high (default), or xhigh."
+        )
+    )
+
     private val grokImagineImage = ModelLimits(
         contextWindowTokens = null,
         publicRateLimit = "300 rpm in the public xAI model page; team limits may differ in xAI Console",
@@ -85,15 +102,24 @@ object XaiModelLimits {
         )
     )
 
-    private val grokImagineImageQuality = grokImagineImage.copy(
-        publicRateLimit = "300 rpm in the public xAI model page; team limits may differ in xAI Console",
-        imagePrice = "$0.04-$0.05",
-        sourceLabel = "xAI Grok Imagine Image Quality model page",
-        sourceUrl = XAI_IMAGE_QUALITY_MODEL_URL,
+    private val grokImagineImage2 = grokImagineImage.copy(
+        publicRateLimit = "Check your team limits in the Grok Console.",
+        imagePrice = "$0.04-$0.08",
+        sourceLabel = "Grok Imagine Image 2.0 model page",
+        sourceUrl = XAI_IMAGE_2_MODEL_URL,
         notes = listOf(
-            "Image generation is billed per generated image.",
-            "The public model page lists 1K output at $0.04 and 2K output at $0.05.",
-            "Generated URLs are temporary, so the app downloads generated images before storing them."
+            "Output price depends on resolution and quality. Input images are billed separately.",
+            "Auto quality currently selects low for generation and medium for editing."
+        )
+    )
+
+    private val retiredImageAliases = grokImagineImage2.copy(
+        imagePrice = "$0.04-$0.06",
+        sourceLabel = "Grok Imagine Image migration guide",
+        sourceUrl = XAI_IMAGE_QUALITY_MIGRATION_URL,
+        notes = listOf(
+            "The retired image-quality and image-pro aliases are served by Image 2.0 at low quality.",
+            "Select grok-imagine-image-2.0 to choose the quality."
         )
     )
 
@@ -111,14 +137,37 @@ object XaiModelLimits {
         )
     )
 
+    private val grokImagineVideo15 = grokImagineVideo.copy(
+        publicRateLimit = "Check your team limits in the Grok Console.",
+        outputPricePerMillion = "$0.08/sec at 480p, $0.14/sec at 720p, $0.25/sec at 1080p",
+        sourceLabel = "Grok Imagine Video 1.5 model page",
+        sourceUrl = XAI_VIDEO_15_MODEL_URL,
+        notes = listOf(
+            "Text-to-video and image-to-video support native 1080p. Reference-to-video supports up to 720p.",
+            "Input images are billed separately."
+        )
+    )
+
+    private val grokImagineVideo15Lite = grokImagineVideo15.copy(
+        outputPricePerMillion = "$0.02/sec at 480p, $0.03/sec at 720p, $0.14/sec at 1080p",
+        sourceLabel = "Grok Imagine Video 1.5 Lite model page",
+        sourceUrl = XAI_VIDEO_15_LITE_MODEL_URL,
+        notes = listOf(
+            "1080p output is upscaled from 720p.",
+            "Input images are billed separately."
+        )
+    )
+
     fun forModel(modelId: String?): ModelLimits? {
         val normalized = modelId.orEmpty().lowercase()
         return when {
+            modelId.isGrok47Model() -> grok47
+            modelId.isVideo15LiteModel() -> grokImagineVideo15Lite
+            modelId.isVideo15Model() -> grokImagineVideo15
             normalized.startsWith("grok-imagine-video") -> grokImagineVideo
-            normalized.startsWith("grok-imagine-image-quality") -> grokImagineImageQuality
-            normalized.startsWith("grok-imagine-image-pro") -> grokImagineImageQuality.copy(
-                notes = grokImagineImageQuality.notes + "xAI announced grok-imagine-image-pro deprecation as of May 15, 2026; use grok-imagine-image-quality for new requests."
-            )
+            modelId.supportsImageQuality() -> grokImagineImage2
+            normalized.startsWith("grok-imagine-image-quality") ||
+                normalized.startsWith("grok-imagine-image-pro") -> retiredImageAliases
             normalized.startsWith("grok-imagine-image") -> grokImagineImage
             normalized.startsWith("grok-2-image") -> grokImagineImage
             normalized.startsWith("grok-4.20-multi-agent") -> grok420MultiAgent

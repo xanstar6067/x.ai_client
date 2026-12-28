@@ -218,6 +218,7 @@ fun XaiChatNavHost(container: AppContainer) {
                 onSourceImageFileSelected = viewModel::onSourceImageFileSelected,
                 onAspectRatioChange = viewModel::onAspectRatioChange,
                 onResolutionChange = viewModel::onResolutionChange,
+                onQualityChange = viewModel::onQualityChange,
                 onModelSelected = viewModel::onModelSelected,
                 onChatSelected = viewModel::onChatSelected,
                 onNewChat = viewModel::newChat,

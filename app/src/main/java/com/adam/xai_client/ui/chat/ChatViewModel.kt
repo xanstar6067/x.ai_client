@@ -21,6 +21,7 @@ import com.adam.xai_client.domain.model.MessageRole
 import com.adam.xai_client.domain.model.ModelLimits
 import com.adam.xai_client.domain.model.ModelRole
 import com.adam.xai_client.domain.model.ReasoningEffort
+import com.adam.xai_client.domain.model.reasoningEffortOptions
 import com.adam.xai_client.domain.model.XaiModelLimits
 import com.adam.xai_client.domain.model.estimatedPromptCostMicros
 import com.adam.xai_client.domain.model.isTextChatModel
@@ -568,13 +569,7 @@ class ChatViewModel(
     }
 
     fun updateReasoningEffort(reasoningEffort: ReasoningEffort?) {
-        updateModelSettings { current ->
-            current.copy(
-                reasoningEffort = reasoningEffort.takeIf {
-                    _uiState.value.selectedModelId.supportsReasoningEffort()
-                }
-            )
-        }
+        updateModelSettings { it.copy(reasoningEffort = reasoningEffort) }
     }
 
     fun switchMessageVersion(messageId: Long, direction: Int) {
@@ -658,15 +653,12 @@ class ChatViewModel(
                 ?.coerceIn(1, limit ?: 131_072),
             frequencyPenalty = frequencyPenalty.takeUnless { isMultiAgent },
             presencePenalty = presencePenalty.takeUnless { isMultiAgent },
-            reasoningEffort = reasoningEffort.takeIf { modelId.supportsReasoningEffort() },
+            reasoningEffort = reasoningEffort.takeIf {
+                isMultiAgent || it in modelId.reasoningEffortOptions()
+            },
             contextMessageLimit = contextMessageLimit.coerceIn(0, 99),
             webSearchEnabled = webSearchEnabled
         )
-    }
-
-    private fun String?.supportsReasoningEffort(): Boolean {
-        val normalized = orEmpty().lowercase()
-        return normalized.startsWith("grok-3-mini") || normalized.startsWith("grok-4.20-multi-agent")
     }
 
     private fun String?.isGrok420MultiAgent(): Boolean {

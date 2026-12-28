@@ -17,6 +17,7 @@ import com.adam.xai_client.domain.model.ModelLimits
 import com.adam.xai_client.domain.model.VideoChat
 import com.adam.xai_client.domain.model.VideoChatMessage
 import com.adam.xai_client.domain.model.VideoGenerationOptions
+import com.adam.xai_client.domain.model.videoResolutionOptions
 import com.adam.xai_client.domain.model.XaiModelLimits
 import com.adam.xai_client.domain.usecase.GenerateChatTitleUseCase
 import com.adam.xai_client.ui.components.toUserMessage
@@ -42,7 +43,7 @@ data class VideoGenerationUiState(
     val sourceImageAttachment: MessageAttachment? = null,
     val durationSeconds: Int = 5,
     val aspectRatio: String = "16:9",
-    val resolution: String = "480p",
+    val preferredResolution: String = "480p",
     val chats: List<VideoChat> = emptyList(),
     val selectedChatId: Long? = null,
     val isNewChatMode: Boolean = false,
@@ -60,7 +61,13 @@ data class VideoGenerationUiState(
     val isSavingMessageId: Long? = null,
     val error: String? = null,
     val message: String? = null
-)
+) {
+    val resolutionOptions: List<String>
+        get() = selectedModelId.videoResolutionOptions()
+
+    val resolution: String
+        get() = preferredResolution.takeIf { it in resolutionOptions } ?: resolutionOptions.last()
+}
 
 class VideoGenerationViewModel(
     private val attachmentStorage: ChatAttachmentStorage,
@@ -147,7 +154,7 @@ class VideoGenerationViewModel(
     }
 
     fun onResolutionChange(value: String) {
-        _uiState.update { it.copy(resolution = value, error = null, message = null) }
+        _uiState.update { it.copy(preferredResolution = value, error = null, message = null) }
     }
 
     fun onModelSelected(modelId: String) {

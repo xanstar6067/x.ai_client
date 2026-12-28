@@ -24,11 +24,25 @@ class ModelRepository(
     val enabledModels: Flow<List<AiModel>> = aiModelDao.observeEnabledModels()
         .map { entities -> entities.map { it.asDomain() } }
 
-    suspend fun ensureKnownModels() {
+    suspend fun ensureKnownModels() = refreshMutex.withLock {
+        seedKnownModels()
+    }
+
+    private suspend fun seedKnownModels() {
+        val needsSeedUpdate = settingsRepository.currentModelSeedVersion() < MODEL_SEED_VERSION
         database.withTransaction {
-            if (aiModelDao.getModels().isEmpty()) {
-                upsertModelsPreservingEnabled(knownXaiModels())
+            val existingIds = aiModelDao.getModels().mapTo(mutableSetOf()) { it.id }
+            val seeds = when {
+                existingIds.isEmpty() -> knownXaiModels()
+                needsSeedUpdate -> latestXaiModels().filterNot { it.id in existingIds }
+                else -> emptyList()
             }
+            if (seeds.isNotEmpty()) {
+                aiModelDao.upsertModels(seeds.map { it.asEntity(updatedAt = System.currentTimeMillis()) })
+            }
+        }
+        if (needsSeedUpdate) {
+            settingsRepository.setModelSeedVersion(MODEL_SEED_VERSION)
         }
     }
 
@@ -38,6 +52,7 @@ class ModelRepository(
             throw IllegalStateException("API-ключ не задан.")
         }
 
+        seedKnownModels()
         val catalog = apiClient.getModels(
             apiKey = settings.apiKey,
             baseUrl = settings.baseUrl
@@ -96,15 +111,24 @@ class ModelRepository(
         return aiModelDao.getModel(modelId)?.asDomain()
     }
 
-    private fun knownXaiModels(): List<AiModel> = listOf(
+    private fun latestXaiModels(): List<AiModel> = listOf(
+        AiModel(id = "grok-4.7", inputModalities = listOf("text", "image"), outputModalities = listOf("text")),
+        AiModel(id = "grok-imagine-image-2.0"),
+        AiModel(id = "grok-imagine-video-1.5"),
+        AiModel(id = "grok-imagine-video-1.5-lite")
+    )
+
+    private fun knownXaiModels(): List<AiModel> = latestXaiModels() + listOf(
         AiModel(id = "grok-4.20-multi-agent", name = "grok-4.20-multi-agent"),
         AiModel(id = "grok-4.20-reasoning", name = "grok-4.20-reasoning"),
         AiModel(id = "grok-4.20-non-reasoning", name = "grok-4.20-non-reasoning"),
         AiModel(id = "grok-imagine-image", name = "grok-imagine-image"),
-        AiModel(id = "grok-imagine-image-quality", name = "grok-imagine-image-quality"),
-        AiModel(id = "grok-imagine-image-pro", name = "grok-imagine-image-pro"),
         AiModel(id = "grok-imagine-video", name = "grok-imagine-video")
     )
+
+    private companion object {
+        const val MODEL_SEED_VERSION = 1L
+    }
 
     private fun AiModel.withFallbackMetadata(fallback: AiModel?): AiModel {
         if (fallback == null) return this

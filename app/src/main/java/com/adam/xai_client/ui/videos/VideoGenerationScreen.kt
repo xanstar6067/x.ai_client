@@ -241,6 +241,7 @@ fun VideoGenerationScreen(
             durationSeconds = state.durationSeconds,
             aspectRatio = state.aspectRatio,
             resolution = state.resolution,
+            resolutions = state.resolutionOptions,
             onDurationChange = onDurationChange,
             onAspectRatioChange = onAspectRatioChange,
             onResolutionChange = onResolutionChange,
@@ -528,6 +529,7 @@ private fun VideoSettingsDialog(
     durationSeconds: Int,
     aspectRatio: String,
     resolution: String,
+    resolutions: List<String>,
     onDurationChange: (Int) -> Unit,
     onAspectRatioChange: (String) -> Unit,
     onResolutionChange: (String) -> Unit,
@@ -955,5 +957,3 @@ private val aspectRatios = listOf(
     "3:2",
     "2:3"
 )
-
-private val resolutions = listOf("480p", "720p")

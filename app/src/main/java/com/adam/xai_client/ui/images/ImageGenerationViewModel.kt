@@ -14,6 +14,7 @@ import com.adam.xai_client.domain.model.GeneratedImage
 import com.adam.xai_client.domain.model.ImageChat
 import com.adam.xai_client.domain.model.ImageChatMessage
 import com.adam.xai_client.domain.model.ImageGenerationOptions
+import com.adam.xai_client.domain.model.ImageQuality
 import com.adam.xai_client.domain.model.MessageAttachment
 import com.adam.xai_client.domain.model.MessageAttachmentKind
 import com.adam.xai_client.domain.model.MessageRole
@@ -42,6 +43,7 @@ data class ImageGenerationUiState(
     val sourceImageAttachment: MessageAttachment? = null,
     val aspectRatio: String = "auto",
     val resolution: String = "1k",
+    val quality: ImageQuality = ImageQuality.AUTO,
     val chats: List<ImageChat> = emptyList(),
     val selectedChatId: Long? = null,
     val isNewChatMode: Boolean = false,
@@ -144,6 +146,10 @@ class ImageGenerationViewModel(
 
     fun onResolutionChange(value: String) {
         _uiState.update { it.copy(resolution = value, error = null, message = null) }
+    }
+
+    fun onQualityChange(value: ImageQuality) {
+        _uiState.update { it.copy(quality = value, error = null, message = null) }
     }
 
     fun onModelSelected(modelId: String) {
@@ -344,6 +350,7 @@ class ImageGenerationViewModel(
                             prompt = prompt,
                             aspectRatio = state.aspectRatio.takeUnless { it == "auto" },
                             resolution = state.resolution,
+                            quality = state.quality,
                             sourceImageUrl = sourceDataUrl
                                 ?: attachedSourceImageUrl
                                 ?: state.sourceImageUrl.trim().ifBlank { null }
@@ -445,6 +452,7 @@ class ImageGenerationViewModel(
                         prompt = prompt,
                         aspectRatio = state.aspectRatio.takeUnless { it == "auto" },
                         resolution = state.resolution,
+                        quality = state.quality,
                         sourceImageUrl = sourceDataUrl
                     )
                 )
@@ -499,7 +507,8 @@ class ImageGenerationViewModel(
                         modelId = modelId,
                         prompt = prompt,
                         aspectRatio = state.aspectRatio.takeUnless { it == "auto" },
-                        resolution = state.resolution
+                        resolution = state.resolution,
+                        quality = state.quality
                     )
                 )
                 imageRepository.addAssistantImageMessage(

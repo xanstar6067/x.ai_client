@@ -436,6 +436,7 @@ data class ImageGenerationRequestDto(
     @SerialName("aspect_ratio")
     val aspectRatio: String? = null,
     val resolution: String? = null,
+    val quality: String? = null,
     @SerialName("response_format")
     val responseFormat: String = "b64_json"
 )
@@ -449,6 +450,7 @@ data class ImageEditRequestDto(
     @SerialName("aspect_ratio")
     val aspectRatio: String? = null,
     val resolution: String? = null,
+    val quality: String? = null,
     @SerialName("response_format")
     val responseFormat: String = "b64_json"
 )

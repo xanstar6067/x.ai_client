@@ -13,6 +13,7 @@ import com.adam.xai_client.ui.theme.AppThemeMode
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 
@@ -58,6 +59,15 @@ class SettingsDataStore(private val context: Context) {
 
     val themeMode: Flow<AppThemeMode> = context.xaiSettingsDataStore.data
         .map { preferences -> AppThemeMode.fromStorageValue(preferences[THEME_MODE]) }
+
+    suspend fun currentModelSeedVersion(): Long =
+        context.xaiSettingsDataStore.data.first()[MODEL_SEED_VERSION] ?: 0L
+
+    suspend fun setModelSeedVersion(version: Long) {
+        context.xaiSettingsDataStore.edit { preferences ->
+            preferences[MODEL_SEED_VERSION] = version
+        }
+    }
 
     suspend fun saveApiSettings(apiKey: String, baseUrl: String) {
         val trimmedApiKey = apiKey.trim()
@@ -160,5 +170,6 @@ class SettingsDataStore(private val context: Context) {
         val STREAMING_HAPTICS_ENABLED = booleanPreferencesKey("streaming_haptics_enabled")
         val UI_HAPTICS_ENABLED = booleanPreferencesKey("ui_haptics_enabled")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val MODEL_SEED_VERSION = longPreferencesKey("model_seed_version")
     }
 }

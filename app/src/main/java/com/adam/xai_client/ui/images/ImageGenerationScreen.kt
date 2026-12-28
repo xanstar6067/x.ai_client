@@ -82,6 +82,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.adam.xai_client.domain.model.GeneratedImage
+import com.adam.xai_client.domain.model.ImageQuality
+import com.adam.xai_client.domain.model.supportsImageQuality
 import com.adam.xai_client.domain.model.ImageChat
 import com.adam.xai_client.domain.model.ImageChatMessage
 import com.adam.xai_client.domain.model.MessageRole
@@ -104,6 +106,7 @@ fun ImageGenerationScreen(
     onSourceImageFileSelected: (Uri) -> Unit,
     onAspectRatioChange: (String) -> Unit,
     onResolutionChange: (String) -> Unit,
+    onQualityChange: (ImageQuality) -> Unit,
     onModelSelected: (String) -> Unit,
     onChatSelected: (Long?) -> Unit,
     onNewChat: () -> Unit,
@@ -247,8 +250,10 @@ fun ImageGenerationScreen(
         ImageSettingsDialog(
             aspectRatio = state.aspectRatio,
             resolution = state.resolution,
+            quality = state.quality.takeIf { state.selectedModelId.supportsImageQuality() },
             onAspectRatioChange = onAspectRatioChange,
             onResolutionChange = onResolutionChange,
+            onQualityChange = onQualityChange,
             onDismiss = { onImageSettingsOpenChange(false) }
         )
     }
@@ -531,8 +536,10 @@ private fun ImageChatControls(
 private fun ImageSettingsDialog(
     aspectRatio: String,
     resolution: String,
+    quality: ImageQuality?,
     onAspectRatioChange: (String) -> Unit,
     onResolutionChange: (String) -> Unit,
+    onQualityChange: (ImageQuality) -> Unit,
     onDismiss: () -> Unit
 ) {
     val hapticDismiss = rememberHapticClick(onDismiss)
@@ -557,6 +564,16 @@ private fun ImageSettingsDialog(
                     onOptionSelected = onResolutionChange,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (quality != null) {
+                    DropdownSelector(
+                        label = "Качество",
+                        options = ImageQuality.entries,
+                        selectedOption = quality,
+                        optionLabel = { "Качество · ${it.label}" },
+                        onOptionSelected = onQualityChange,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         },
         confirmButton = {
