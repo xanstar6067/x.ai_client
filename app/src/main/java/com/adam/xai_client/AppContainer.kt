@@ -64,7 +64,7 @@ class AppContainer(context: Context) {
     )
 
     val modelRepository: ModelRepository = ModelRepository(
-        aiModelDao = database.aiModelDao(),
+        database = database,
         settingsRepository = settingsRepository,
         apiClient = apiClient
     )

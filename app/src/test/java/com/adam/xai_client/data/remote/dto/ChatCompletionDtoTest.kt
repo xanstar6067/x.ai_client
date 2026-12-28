@@ -1,14 +1,37 @@
 package com.adam.xai_client.data.remote.dto
 
 import com.adam.xai_client.domain.model.ChatModelSettings
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatCompletionDtoTest {
+    @Test
+    fun `final chat completions chunk retains billed cost without choices`() {
+        val chunk = Json.decodeFromString<ChatCompletionResponseDto>(
+            """{"choices":[],"usage":{"prompt_tokens":12,"cost_in_usd_ticks":3000000000}}"""
+        )
+
+        assertTrue(chunk.choices.isEmpty())
+        assertEquals(3_000_000_000L, chunk.usage?.asDomain()?.costInUsdTicks)
+    }
+
+    @Test
+    fun `responses distinguish a free request from missing cost`() {
+        val completed = Json.decodeFromString<ResponsesStreamEventDto>(
+            """{"type":"response.completed","response":{"usage":{"input_tokens":12,"cost_in_usd_ticks":0}}}"""
+        )
+        val withoutCost = Json.decodeFromString<ResponsesUsageDto>("""{"input_tokens":12}""")
+
+        assertEquals(0L, completed.response?.usage?.asDomain()?.costInUsdTicks)
+        assertNull(withoutCost.asDomain().costInUsdTicks)
+    }
+
     @Test
     fun `chat completions request skips messages without api content`() {
         val request = chatCompletionRequestDto(

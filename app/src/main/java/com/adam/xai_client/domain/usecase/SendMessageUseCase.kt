@@ -1,5 +1,6 @@
 package com.adam.xai_client.domain.usecase
 
+import com.adam.xai_client.data.remote.api.TokenUsage
 import com.adam.xai_client.data.remote.api.XaiApiClient
 import com.adam.xai_client.data.remote.dto.ApiChatMessage
 import com.adam.xai_client.data.remote.dto.ApiMessageAttachment
@@ -151,7 +152,8 @@ class SendMessageUseCase(
         val assistantReply = StringBuilder()
         val reasoningContent = StringBuilder()
         var assistantResponseId: String? = null
-        var tokenUsageApplied = false
+        var latestUsage: TokenUsage? = null
+        var reportedCostTicks: Long? = null
         try {
             apiClient.streamChatRequest(
                 apiKey = settings.apiKey,
@@ -170,16 +172,9 @@ class SendMessageUseCase(
                 }
                 val responseId = delta.responseId?.takeIf { it.isNotBlank() }
                     ?.also { assistantResponseId = it }
-                delta.tokenUsage?.takeUnless { tokenUsageApplied }?.let { usage ->
-                    val costMicros = estimatedTokenUsageCostMicros(
-                        promptTokens = usage.promptTokens,
-                        completionTokens = usage.completionTokens,
-                        cachedTokens = usage.cachedTokens,
-                        imageTokens = usage.imageTokens,
-                        model = selectedModel
-                    )
-                    chatRepository.updateTokenUsage(targetChatId, usage, costMicros)
-                    tokenUsageApplied = true
+                delta.tokenUsage?.let { usage ->
+                    latestUsage = usage
+                    usage.costInUsdTicks?.let { reportedCostTicks = it }
                 }
                 if (delta.content.isNotEmpty() || delta.reasoningContent.isNotEmpty()) {
                     chatRepository.updateMessageContent(
@@ -196,6 +191,17 @@ class SendMessageUseCase(
                         responseId = it
                     )
                 }
+            }
+            latestUsage?.let { usage ->
+                // xAI reports 10 billion ticks per dollar. Chats store millionths of a dollar.
+                val costMicros = reportedCostTicks?.div(10_000L) ?: estimatedTokenUsageCostMicros(
+                    promptTokens = usage.promptTokens,
+                    completionTokens = usage.completionTokens,
+                    cachedTokens = usage.cachedTokens,
+                    imageTokens = usage.imageTokens,
+                    model = selectedModel
+                )
+                chatRepository.updateTokenUsage(targetChatId, usage, costMicros)
             }
         } catch (exception: CancellationException) {
             chatRepository.deleteMessage(assistantMessageId)

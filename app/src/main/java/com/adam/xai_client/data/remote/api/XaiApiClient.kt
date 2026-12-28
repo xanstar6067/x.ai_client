@@ -22,7 +22,13 @@ data class TokenUsage(
     val totalTokens: Int = 0,
     val cachedTokens: Int = 0,
     val reasoningTokens: Int = 0,
-    val imageTokens: Int = 0
+    val imageTokens: Int = 0,
+    val costInUsdTicks: Long? = null
+)
+
+data class ModelCatalog(
+    val models: List<AiModel>,
+    val isComplete: Boolean
 )
 
 data class RemoteGeneratedVideo(
@@ -59,7 +65,7 @@ interface XaiApiClient {
     suspend fun getModels(
         apiKey: String,
         baseUrl: String
-    ): List<AiModel>
+    ): ModelCatalog
 
     suspend fun sendChatRequest(
         apiKey: String,

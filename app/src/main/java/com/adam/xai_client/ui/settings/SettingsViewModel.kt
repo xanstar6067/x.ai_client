@@ -173,11 +173,11 @@ class SettingsViewModel(
                 val baseUrl = state.baseUrl.ifBlank { ApiSettings.DEFAULT_BASE_URL }
                 val namingModelId = state.selectedNamingModelId?.trim().orEmpty()
                 if (namingModelId.isBlank()) {
-                    val models = apiClient.getModels(
+                    val catalog = apiClient.getModels(
                         apiKey = state.apiKey,
                         baseUrl = baseUrl
                     )
-                    "Подключение работает. Моделей: ${models.size}."
+                    "Подключение работает. Получено моделей: ${catalog.models.size}."
                 } else {
                     apiClient.sendChatRequest(
                         apiKey = state.apiKey,

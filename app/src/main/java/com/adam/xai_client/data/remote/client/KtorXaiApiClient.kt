@@ -3,6 +3,7 @@ package com.adam.xai_client.data.remote.client
 import com.adam.xai_client.data.remote.api.XaiApiClient
 import com.adam.xai_client.data.remote.api.ChatStreamDelta
 import com.adam.xai_client.data.remote.api.DownloadedVideo
+import com.adam.xai_client.data.remote.api.ModelCatalog
 import com.adam.xai_client.data.remote.api.RemoteGeneratedVideo
 import com.adam.xai_client.data.remote.api.UploadedFile
 import com.adam.xai_client.data.remote.dto.ApiChatMessage
@@ -96,8 +97,8 @@ class KtorXaiApiClient(
         explicitNulls = false
     }
 
-    override suspend fun getModels(apiKey: String, baseUrl: String): List<AiModel> {
-        val textModels = try {
+    override suspend fun getModels(apiKey: String, baseUrl: String): ModelCatalog {
+        val languageModels = try {
             val response = httpClient.get(endpoint(baseUrl, "/language-models")) {
                 bearerAuth(apiKey)
             }
@@ -106,6 +107,9 @@ class KtorXaiApiClient(
         } catch (exception: CancellationException) {
             throw exception
         } catch (_: Exception) {
+            null
+        }
+        val textModels = languageModels ?: run {
             // Fall back to the legacy minimal endpoint for custom/older xAI-compatible gateways.
             val response = httpClient.get(endpoint(baseUrl, "/models")) {
                 bearerAuth(apiKey)
@@ -123,7 +127,7 @@ class KtorXaiApiClient(
         } catch (exception: CancellationException) {
             throw exception
         } catch (_: Exception) {
-            emptyList()
+            null
         }
 
         val videoModels = try {
@@ -135,10 +139,13 @@ class KtorXaiApiClient(
         } catch (exception: CancellationException) {
             throw exception
         } catch (_: Exception) {
-            emptyList()
+            null
         }
 
-        return (textModels + imageModels + videoModels).mergeModelsById()
+        return ModelCatalog(
+            models = (textModels + imageModels.orEmpty() + videoModels.orEmpty()).mergeModelsById(),
+            isComplete = languageModels != null && imageModels != null && videoModels != null
+        )
     }
 
     override suspend fun sendChatRequest(
@@ -541,9 +548,9 @@ class KtorXaiApiClient(
     private suspend fun kotlinx.coroutines.flow.FlowCollector<ChatStreamDelta>.emitCompletion(data: String) {
         throwIfApiError(data)
         val completion = json.decodeFromString<ChatCompletionResponseDto>(data)
-        val message = completion.choices.firstOrNull()?.message ?: return
-        val content = message.content.orEmpty()
-        val reasoningContent = message.reasoning_content.orEmpty()
+        val message = completion.choices.firstOrNull()?.message
+        val content = message?.content.orEmpty()
+        val reasoningContent = message?.reasoning_content.orEmpty()
         val tokenUsage = completion.usage?.asDomain()
         if (content.isNotEmpty() || reasoningContent.isNotEmpty() || tokenUsage != null) {
             emit(

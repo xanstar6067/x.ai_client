@@ -42,11 +42,15 @@ class ModelsViewModel(
                 it.copy(isLoading = true, error = null, message = null)
             }
             runCatching { modelRepository.refreshModels() }
-                .onSuccess {
+                .onSuccess { isComplete ->
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            message = "Список моделей обновлен.",
+                            message = if (isComplete) {
+                                "Список моделей обновлён."
+                            } else {
+                                "Список загружен частично. Ранее загруженные модели сохранены."
+                            },
                             error = null
                         )
                     }

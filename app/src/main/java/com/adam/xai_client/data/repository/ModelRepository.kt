@@ -1,17 +1,23 @@
 package com.adam.xai_client.data.repository
 
-import com.adam.xai_client.data.local.dao.AiModelDao
+import androidx.room.withTransaction
+import com.adam.xai_client.data.local.database.AppDatabase
 import com.adam.xai_client.data.local.entity.AiModelEntity
 import com.adam.xai_client.data.remote.api.XaiApiClient
 import com.adam.xai_client.domain.model.AiModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class ModelRepository(
-    private val aiModelDao: AiModelDao,
+    private val database: AppDatabase,
     private val settingsRepository: SettingsRepository,
     private val apiClient: XaiApiClient
 ) {
+    private val aiModelDao = database.aiModelDao()
+    private val refreshMutex = Mutex()
+
     val models: Flow<List<AiModel>> = aiModelDao.observeModels()
         .map { entities -> entities.map { it.asDomain() } }
 
@@ -19,23 +25,31 @@ class ModelRepository(
         .map { entities -> entities.map { it.asDomain() } }
 
     suspend fun ensureKnownModels() {
-        if (aiModelDao.getModels().isNotEmpty()) return
-        upsertModelsPreservingEnabled(knownXaiModels())
+        database.withTransaction {
+            if (aiModelDao.getModels().isEmpty()) {
+                upsertModelsPreservingEnabled(knownXaiModels())
+            }
+        }
     }
 
-    suspend fun refreshModels() {
+    suspend fun refreshModels(): Boolean = refreshMutex.withLock {
         val settings = settingsRepository.currentApiSettings()
         if (settings.apiKey.isBlank()) {
             throw IllegalStateException("API-ключ не задан.")
         }
 
-        val remoteModels = apiClient.getModels(
+        val catalog = apiClient.getModels(
             apiKey = settings.apiKey,
             baseUrl = settings.baseUrl
         )
-        val models = remoteModels.distinctBy { it.id }
-        upsertModelsPreservingEnabled(models)
-        deleteModelsMissingFrom(models)
+        val models = catalog.models
+        database.withTransaction {
+            upsertModelsPreservingEnabled(models)
+            if (catalog.isComplete && models.isNotEmpty()) {
+                aiModelDao.deleteModelsNotIn(models.map { it.id })
+            }
+        }
+        catalog.isComplete
     }
 
     private suspend fun upsertModelsPreservingEnabled(models: List<AiModel>) {
@@ -53,13 +67,6 @@ class ModelRepository(
                     .asEntity(updatedAt = now)
             }
         )
-    }
-
-    private suspend fun deleteModelsMissingFrom(models: List<AiModel>) {
-        val modelIds = models.map { it.id }
-        if (modelIds.isNotEmpty()) {
-            aiModelDao.deleteModelsNotIn(modelIds)
-        }
     }
 
     suspend fun setModelEnabled(modelId: String, enabled: Boolean) {

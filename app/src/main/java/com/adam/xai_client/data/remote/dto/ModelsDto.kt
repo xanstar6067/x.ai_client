@@ -6,22 +6,22 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class ModelsResponseDto(
-    val data: List<ModelDto> = emptyList()
+    val data: List<ModelDto>
 )
 
 @Serializable
 data class LanguageModelsResponseDto(
-    val models: List<ModelDto> = emptyList()
+    val models: List<ModelDto>
 )
 
 @Serializable
 data class ImageGenerationModelsResponseDto(
-    val models: List<ModelDto> = emptyList()
+    val models: List<ModelDto>
 )
 
 @Serializable
 data class VideoGenerationModelsResponseDto(
-    val models: List<ModelDto> = emptyList()
+    val models: List<ModelDto>
 )
 
 @Serializable

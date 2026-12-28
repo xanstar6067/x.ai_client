@@ -316,7 +316,9 @@ data class CompletionUsageDto(
     @SerialName("prompt_tokens_details")
     val promptTokensDetails: PromptTokensDetailsDto? = null,
     @SerialName("completion_tokens_details")
-    val completionTokensDetails: CompletionTokensDetailsDto? = null
+    val completionTokensDetails: CompletionTokensDetailsDto? = null,
+    @SerialName("cost_in_usd_ticks")
+    val costInUsdTicks: Long? = null
 )
 
 @Serializable
@@ -353,7 +355,9 @@ data class ResponsesUsageDto(
     @SerialName("input_tokens_details")
     val inputTokensDetails: ResponsesInputTokensDetailsDto? = null,
     @SerialName("output_tokens_details")
-    val outputTokensDetails: ResponsesOutputTokensDetailsDto? = null
+    val outputTokensDetails: ResponsesOutputTokensDetailsDto? = null,
+    @SerialName("cost_in_usd_ticks")
+    val costInUsdTicks: Long? = null
 )
 
 @Serializable
@@ -411,7 +415,8 @@ fun CompletionUsageDto.asDomain(): TokenUsage = TokenUsage(
     totalTokens = totalTokens ?: 0,
     cachedTokens = promptTokensDetails?.cachedTokens ?: 0,
     reasoningTokens = completionTokensDetails?.reasoningTokens ?: 0,
-    imageTokens = promptTokensDetails?.imageTokens ?: 0
+    imageTokens = promptTokensDetails?.imageTokens ?: 0,
+    costInUsdTicks = costInUsdTicks
 )
 
 fun ResponsesUsageDto.asDomain(): TokenUsage = TokenUsage(
@@ -419,7 +424,8 @@ fun ResponsesUsageDto.asDomain(): TokenUsage = TokenUsage(
     completionTokens = outputTokens ?: 0,
     totalTokens = totalTokens ?: 0,
     cachedTokens = inputTokensDetails?.cachedTokens ?: 0,
-    reasoningTokens = outputTokensDetails?.reasoningTokens ?: 0
+    reasoningTokens = outputTokensDetails?.reasoningTokens ?: 0,
+    costInUsdTicks = costInUsdTicks
 )
 
 @Serializable
