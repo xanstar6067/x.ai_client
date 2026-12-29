@@ -84,6 +84,7 @@ import com.adam.xai_client.domain.model.toUsdPerImage
 import com.adam.xai_client.ui.components.DropdownSelector
 import com.adam.xai_client.ui.components.ModelInfoDialog
 import com.adam.xai_client.ui.components.MediaStudioScaffold
+import com.adam.xai_client.ui.components.StudioGenerationCost
 import com.adam.xai_client.ui.components.StudioComposer
 import com.adam.xai_client.ui.components.StudioEmptyPreview
 import com.adam.xai_client.ui.components.StudioHistoryCard
@@ -642,6 +643,7 @@ private fun ImageMessageCard(
                         )
                     }
                 }
+                StudioGenerationCost(message.costInUsdTicks)
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,

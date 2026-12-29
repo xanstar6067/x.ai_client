@@ -262,6 +262,7 @@ class ImageRepository(
                     imageBytes = null,
                     imageFilePath = imageFile.absolutePath,
                     imageMimeType = image.mimeType,
+                    costInUsdTicks = image.costInUsdTicks,
                     sourceMessageId = sourceMessageId,
                     parentMessageId = parentMessageId,
                     createdAt = now

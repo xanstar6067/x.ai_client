@@ -25,7 +25,8 @@ data class VideoChatMessage(
     val activeChildMessageId: Long? = null,
     val versionIndex: Int = 1,
     val versionCount: Int = 1,
-    val createdAt: Long
+    val createdAt: Long,
+    val costInUsdTicks: Long? = null
 ) {
     val generatedVideo: GeneratedVideo?
         get() = videoFilePath?.let { path ->

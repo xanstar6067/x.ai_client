@@ -306,11 +306,14 @@ class KtorXaiApiClient(
         val imageData = body.data.firstOrNull()
             ?: throw XaiApiException(200, "Image API did not return image data.")
         imageData.b64Json?.let { base64 ->
-            return GeneratedImage(bytes = Base64.getDecoder().decode(base64))
+            return GeneratedImage(
+                bytes = Base64.getDecoder().decode(base64),
+                costInUsdTicks = body.usage?.costInUsdTicks
+            )
         }
         val imageUrl = imageData.url
             ?: throw XaiApiException(200, "Image API did not return image data.")
-        return downloadGeneratedImage(imageUrl)
+        return downloadGeneratedImage(imageUrl).copy(costInUsdTicks = body.usage?.costInUsdTicks)
     }
 
     override suspend fun generateVideo(
@@ -393,7 +396,8 @@ class KtorXaiApiClient(
                         url = url,
                         durationSeconds = video.duration,
                         respectModeration = video.respectModeration,
-                        requestId = requestId
+                        requestId = requestId,
+                        costInUsdTicks = status.usage?.costInUsdTicks
                     )
                 }
                 "failed" -> {

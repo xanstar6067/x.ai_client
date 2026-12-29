@@ -81,6 +81,17 @@ import com.adam.xai_client.ui.haptics.rememberHapticClick
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+@Composable
+internal fun StudioGenerationCost(costInUsdTicks: Long?) {
+    if (costInUsdTicks == null) return
+    val dollars = java.math.BigDecimal.valueOf(costInUsdTicks, 10).stripTrailingZeros().toPlainString()
+    Text(
+        text = "Стоимость · $${dollars}",
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MediaStudioScaffold(

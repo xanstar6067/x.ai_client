@@ -22,7 +22,8 @@ data class ImageChatMessage(
     val activeChildMessageId: Long? = null,
     val versionIndex: Int = 1,
     val versionCount: Int = 1,
-    val createdAt: Long
+    val createdAt: Long,
+    val costInUsdTicks: Long? = null
 ) {
     val generatedImage: GeneratedImage?
         get() = if (imageBytes != null || imageFilePath != null) {
@@ -52,7 +53,8 @@ data class ImageChatMessage(
             activeChildMessageId == other.activeChildMessageId &&
             versionIndex == other.versionIndex &&
             versionCount == other.versionCount &&
-            createdAt == other.createdAt
+            createdAt == other.createdAt &&
+            costInUsdTicks == other.costInUsdTicks
     }
 
     override fun hashCode(): Int {
@@ -70,6 +72,7 @@ data class ImageChatMessage(
         result = 31 * result + versionIndex
         result = 31 * result + versionCount
         result = 31 * result + createdAt.hashCode()
+        result = 31 * result + (costInUsdTicks?.hashCode() ?: 0)
         return result
     }
 }

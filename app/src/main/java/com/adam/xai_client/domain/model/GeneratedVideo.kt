@@ -4,7 +4,8 @@ data class GeneratedVideo(
     val filePath: String,
     val mimeType: String = "video/mp4",
     val durationSeconds: Int? = null,
-    val respectModeration: Boolean? = null
+    val respectModeration: Boolean? = null,
+    val costInUsdTicks: Long? = null
 )
 
 data class VideoGenerationOptions(

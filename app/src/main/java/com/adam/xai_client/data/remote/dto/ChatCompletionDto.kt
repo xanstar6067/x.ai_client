@@ -462,7 +462,14 @@ data class ImageReferenceDto(
 
 @Serializable
 data class ImageResponseDto(
-    val data: List<ImageDataDto> = emptyList()
+    val data: List<ImageDataDto> = emptyList(),
+    val usage: MediaUsageDto? = null
+)
+
+@Serializable
+data class MediaUsageDto(
+    @SerialName("cost_in_usd_ticks")
+    val costInUsdTicks: Long? = null
 )
 
 @Serializable
@@ -513,7 +520,8 @@ data class VideoGenerationStatusResponseDto(
     val progress: Int? = null,
     val video: VideoResultDto? = null,
     val model: String? = null,
-    val error: VideoErrorDto? = null
+    val error: VideoErrorDto? = null,
+    val usage: MediaUsageDto? = null
 )
 
 @Serializable

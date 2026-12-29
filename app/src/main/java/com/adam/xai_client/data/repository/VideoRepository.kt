@@ -86,7 +86,8 @@ class VideoRepository(
             filePath = file.absolutePath,
             mimeType = downloaded.mimeType,
             durationSeconds = remote.durationSeconds,
-            respectModeration = remote.respectModeration
+            respectModeration = remote.respectModeration,
+            costInUsdTicks = remote.costInUsdTicks
         ) to remote.requestId
     }
 
@@ -256,6 +257,7 @@ class VideoRepository(
                     videoMimeType = video.mimeType,
                     videoDurationSeconds = video.durationSeconds,
                     videoRespectModeration = video.respectModeration,
+                    costInUsdTicks = video.costInUsdTicks,
                     requestId = requestId,
                     aspectRatio = aspectRatio,
                     resolution = resolution,

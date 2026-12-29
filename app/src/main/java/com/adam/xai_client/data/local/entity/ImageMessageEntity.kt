@@ -30,7 +30,8 @@ data class ImageMessageEntity(
     val sourceMessageId: Long? = null,
     val parentMessageId: Long? = null,
     val activeChildMessageId: Long? = null,
-    val createdAt: Long
+    val createdAt: Long,
+    val costInUsdTicks: Long? = null
 )
 
 data class ImageMessageSummary(
@@ -44,7 +45,8 @@ data class ImageMessageSummary(
     val sourceMessageId: Long? = null,
     val parentMessageId: Long? = null,
     val activeChildMessageId: Long? = null,
-    val createdAt: Long
+    val createdAt: Long,
+    val costInUsdTicks: Long? = null
 )
 
 data class ImagePayload(

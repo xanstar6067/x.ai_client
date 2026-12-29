@@ -34,5 +34,6 @@ data class VideoMessageEntity(
     val resolution: String? = null,
     val parentMessageId: Long? = null,
     val activeChildMessageId: Long? = null,
-    val createdAt: Long
+    val createdAt: Long,
+    val costInUsdTicks: Long? = null
 )

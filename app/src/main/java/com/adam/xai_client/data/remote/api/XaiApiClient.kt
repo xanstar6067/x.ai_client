@@ -35,7 +35,8 @@ data class RemoteGeneratedVideo(
     val url: String,
     val durationSeconds: Int? = null,
     val respectModeration: Boolean? = null,
-    val requestId: String
+    val requestId: String,
+    val costInUsdTicks: Long? = null
 )
 
 data class DownloadedVideo(

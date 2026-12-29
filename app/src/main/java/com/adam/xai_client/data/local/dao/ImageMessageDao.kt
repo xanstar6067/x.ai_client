@@ -16,7 +16,7 @@ interface ImageMessageDao {
         """
         SELECT id, chatId, role, content, imageFilePath, imageMimeType,
             imageBytes IS NOT NULL OR imageFilePath IS NOT NULL AS hasImage,
-            sourceMessageId, parentMessageId, activeChildMessageId, createdAt
+            sourceMessageId, parentMessageId, activeChildMessageId, createdAt, costInUsdTicks
         FROM image_messages
         WHERE chatId = :chatId
         ORDER BY createdAt ASC, id ASC
@@ -28,7 +28,7 @@ interface ImageMessageDao {
         """
         SELECT id, chatId, role, content, imageFilePath, imageMimeType,
             imageBytes IS NOT NULL OR imageFilePath IS NOT NULL AS hasImage,
-            sourceMessageId, parentMessageId, activeChildMessageId, createdAt
+            sourceMessageId, parentMessageId, activeChildMessageId, createdAt, costInUsdTicks
         FROM image_messages
         WHERE chatId = :chatId
         ORDER BY createdAt ASC, id ASC
@@ -46,7 +46,7 @@ interface ImageMessageDao {
         """
         SELECT id, chatId, role, content, imageFilePath, imageMimeType,
             imageBytes IS NOT NULL OR imageFilePath IS NOT NULL AS hasImage,
-            sourceMessageId, parentMessageId, activeChildMessageId, createdAt
+            sourceMessageId, parentMessageId, activeChildMessageId, createdAt, costInUsdTicks
         FROM image_messages
         WHERE id = :messageId
         """
@@ -57,7 +57,7 @@ interface ImageMessageDao {
         """
         SELECT id, chatId, role, content, imageFilePath, imageMimeType,
             imageBytes IS NOT NULL OR imageFilePath IS NOT NULL AS hasImage,
-            sourceMessageId, parentMessageId, activeChildMessageId, createdAt
+            sourceMessageId, parentMessageId, activeChildMessageId, createdAt, costInUsdTicks
         FROM image_messages
         WHERE parentMessageId = :parentMessageId
         ORDER BY createdAt ASC, id ASC

@@ -5,6 +5,7 @@ import com.adam.xai_client.data.remote.dto.ApiChatMessage
 import com.adam.xai_client.domain.model.ChatModelSettings
 import com.adam.xai_client.domain.model.ImageGenerationOptions
 import com.adam.xai_client.domain.model.ImageQuality
+import com.adam.xai_client.domain.model.VideoGenerationOptions
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -87,7 +88,11 @@ class KtorXaiApiClientTest {
         val requests = mutableListOf<Request>()
         mockClient { request ->
             requests.add(request)
-            200 to """{"data":[{"b64_json":"AA=="}]}"""
+            when (requests.size) {
+                1 -> 200 to """{"data":[{"b64_json":"AA=="}],"usage":{"cost_in_usd_ticks":400000000}}"""
+                2 -> 200 to """{"data":[{"b64_json":"AA=="}],"usage":{"cost_in_usd_ticks":0}}"""
+                else -> 200 to """{"data":[{"b64_json":"AA=="}]}"""
+            }
         }.use { client ->
             val api = KtorXaiApiClient(client)
             val options = ImageGenerationOptions(
@@ -95,12 +100,15 @@ class KtorXaiApiClientTest {
                 prompt = "A landscape",
                 quality = ImageQuality.MEDIUM
             )
-            api.generateImage("test", "https://example.test/v1", options)
-            api.generateImage(
+            val generation = api.generateImage("test", "https://example.test/v1", options)
+            val edit = api.generateImage(
                 "test", "https://example.test/v1",
                 options.copy(sourceImageUrls = listOf("https://example.test/input.png"), quality = ImageQuality.LOW)
             )
-            api.generateImage("test", "https://example.test/v1", options.copy(modelId = "grok-imagine-image"))
+            val legacy = api.generateImage("test", "https://example.test/v1", options.copy(modelId = "grok-imagine-image"))
+            assertEquals(400_000_000L, generation.costInUsdTicks)
+            assertEquals(0L, edit.costInUsdTicks)
+            assertNull(legacy.costInUsdTicks)
         }
 
         assertEquals(
@@ -122,6 +130,27 @@ class KtorXaiApiClientTest {
             singleEdit.getValue("image").jsonObject.getValue("url").jsonPrimitive.content
         )
         assertNull(singleEdit["images"])
+    }
+
+    @Test
+    fun `video uses the reported cost of the finished result`() = runBlocking {
+        mockClient { request ->
+            when (request.url.encodedPath) {
+                "/v1/videos/generations" -> 200 to """{"request_id":"video-1"}"""
+                "/v1/videos/video-1" -> 200 to """
+                    {"status":"done","video":{"url":"https://example.test/video.mp4"},
+                    "usage":{"cost_in_usd_ticks":2500000000}}
+                """.trimIndent()
+                else -> error("Unexpected request to ${request.url}")
+            }
+        }.use { client ->
+            val result = KtorXaiApiClient(client).generateVideo(
+                "test", "https://example.test/v1",
+                VideoGenerationOptions(modelId = "grok-imagine-video-1.5", prompt = "Ocean")
+            ) {}
+            assertEquals("video-1", result.requestId)
+            assertEquals(2_500_000_000L, result.costInUsdTicks)
+        }
     }
 
     @Test
