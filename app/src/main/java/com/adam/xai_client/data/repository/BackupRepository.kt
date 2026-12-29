@@ -3,6 +3,7 @@ package com.adam.xai_client.data.repository
 import com.adam.xai_client.domain.model.MessageUsage
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -12,6 +13,10 @@ import androidx.room.withTransaction
 import com.adam.xai_client.data.local.database.AppDatabase
 import com.adam.xai_client.data.local.entity.ChatEntity
 import com.adam.xai_client.data.local.entity.ChatModelSettingsEntity
+import com.adam.xai_client.data.local.entity.CharacterCardEntity
+import com.adam.xai_client.data.local.entity.ChatCharacterEntity
+import com.adam.xai_client.data.local.entity.CompactionPromptEntity
+import com.adam.xai_client.data.local.entity.ChatCompactionEntity
 import com.adam.xai_client.data.local.entity.ImageChatEntity
 import com.adam.xai_client.data.local.entity.ImageMessageEntity
 import com.adam.xai_client.data.local.entity.MessageEntity
@@ -19,6 +24,8 @@ import com.adam.xai_client.data.local.entity.ModelRoleEntity
 import com.adam.xai_client.data.local.entity.VideoChatEntity
 import com.adam.xai_client.data.local.entity.VideoMessageEntity
 import com.adam.xai_client.domain.model.MessageAttachment
+import com.adam.xai_client.domain.model.MAX_CHARACTER_AVATAR_BYTES
+import com.adam.xai_client.domain.model.MAX_CHARACTER_AVATAR_DIMENSION
 import com.adam.xai_client.domain.model.MessageRole
 import com.adam.xai_client.domain.model.ReasoningEffort
 import kotlinx.serialization.Serializable
@@ -64,6 +71,21 @@ class BackupRepository(
                     messages = messages,
                     chatModelSettings = database.chatModelSettingsDao().getAllSettings().map { it.toBackup() },
                     roles = database.modelRoleDao().getAllRoles().map { it.toBackup() },
+                    characters = database.characterDao().getCards().map { card ->
+                        BackupCharacterDto(
+                            card.id, card.name, card.description,
+                            card.avatar?.let { Base64.getEncoder().encodeToString(it) }
+                        )
+                    },
+                    chatCharacters = database.characterDao().getAllSelections().map {
+                        BackupChatCharacterDto(it.chatId, it.characterId, it.enabled)
+                    },
+                    compactionPrompts = database.compactionPromptDao().getPrompts().map {
+                        BackupCompactionPromptDto(it.id, it.name, it.text, it.active)
+                    },
+                    chatCompactions = database.chatCompactionDao().getAll().map {
+                        BackupChatCompactionDto(it.id, it.chatId, it.boundaryMessageId, it.text, it.tokenCount)
+                    },
                     imageChats = database.imageChatDao().getAllChats().map { it.toBackup() },
                     imageMessages = imageMessages,
                     videoChats = database.videoChatDao().getAllChats().map { it.toBackup() },
@@ -113,6 +135,19 @@ class BackupRepository(
                 }
 
                 database.chatDao().insertChats(backup.chats.map { it.toEntity() })
+                backup.characters?.let { characters ->
+                    val characterDao = database.characterDao()
+                    characterDao.deleteCards()
+                    characterDao.insertCards(characters.map { it.toEntity() })
+                    characterDao.insertSelections(backup.chatCharacters.map {
+                        ChatCharacterEntity(it.chatId, it.characterId, it.enabled)
+                    })
+                }
+                backup.compactionPrompts?.let { prompts ->
+                    val promptDao = database.compactionPromptDao()
+                    promptDao.deleteAll()
+                    promptDao.insertAll(prompts.map { CompactionPromptEntity(it.id, it.name, it.text, it.active) })
+                }
                 database.imageChatDao().insertChats(backup.imageChats.map { it.toEntity() })
                 database.chatModelSettingsDao().upsertSettings(backup.chatModelSettings.map { it.toEntity() })
 
@@ -137,6 +172,10 @@ class BackupRepository(
                         }
                     }
                 )
+
+                database.chatCompactionDao().insertAll(backup.chatCompactions.map {
+                    ChatCompactionEntity(it.id, it.chatId, it.boundaryMessageId, it.text, it.tokenCount)
+                })
 
                 database.imageMessageDao().insertMessages(
                     backup.imageMessages.map { message ->
@@ -469,16 +508,57 @@ data class BackupImportSummary(
 
 @Serializable
 private data class ChatBackupDto(
-    val schemaVersion: Int = 7,
+    val schemaVersion: Int = 8,
     val exportedAt: Long,
     val chats: List<BackupChatDto>,
     val messages: List<BackupMessageDto>,
     val chatModelSettings: List<BackupChatModelSettingsDto>,
     val roles: List<BackupModelRoleDto> = emptyList(),
+    val characters: List<BackupCharacterDto>? = null,
+    val chatCharacters: List<BackupChatCharacterDto> = emptyList(),
+    val compactionPrompts: List<BackupCompactionPromptDto>? = null,
+    val chatCompactions: List<BackupChatCompactionDto> = emptyList(),
     val imageChats: List<BackupImageChatDto>,
     val imageMessages: List<BackupImageMessageDto>,
     val videoChats: List<BackupVideoChatDto> = emptyList(),
     val videoMessages: List<BackupVideoMessageDto> = emptyList()
+)
+
+@Serializable
+private data class BackupCharacterDto(
+    val id: Long,
+    val name: String,
+    val description: String,
+    val avatarBase64: String? = null
+) {
+    fun toEntity(): CharacterCardEntity {
+        val avatar = avatarBase64?.let {
+            require(it.length <= ((MAX_CHARACTER_AVATAR_BYTES + 2) / 3) * 4) { "Аватар в копии слишком большой." }
+            Base64.getDecoder().decode(it).also { bytes ->
+                require(bytes.size <= MAX_CHARACTER_AVATAR_BYTES) { "Аватар в копии слишком большой." }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                require(bounds.outWidth in 1..MAX_CHARACTER_AVATAR_DIMENSION &&
+                    bounds.outHeight in 1..MAX_CHARACTER_AVATAR_DIMENSION) { "Некорректный аватар в копии." }
+            }
+        }
+        return CharacterCardEntity(id, name, description, avatar)
+    }
+}
+
+@Serializable
+private data class BackupChatCharacterDto(val chatId: Long, val characterId: Long, val enabled: Boolean)
+
+@Serializable
+private data class BackupCompactionPromptDto(val id: Long, val name: String, val text: String, val active: Boolean)
+
+@Serializable
+private data class BackupChatCompactionDto(
+    val id: Long,
+    val chatId: Long,
+    val boundaryMessageId: Long,
+    val text: String,
+    val tokenCount: Int
 )
 
 @Serializable
@@ -500,6 +580,12 @@ private data class BackupChatDto(
     val selectedModelId: String?,
     val selectedRoleId: Long?,
     val cachedTokenCount: Int = 0,
+    val totalPromptTokenCount: Int = 0,
+    val totalCompletionTokenCount: Int = 0,
+    val totalImageTokenCount: Int = 0,
+    val totalReasoningTokenCount: Int = 0,
+    val accumulatedCostMicros: Long = 0,
+    val lastRequestCostMicros: Long = 0,
     val lastPromptTokenCount: Int = 0,
     val lastCompletionTokenCount: Int = 0,
     val lastCachedTokenCount: Int = 0,
@@ -611,6 +697,12 @@ private fun ChatEntity.toBackup(): BackupChatDto = BackupChatDto(
     selectedModelId = selectedModelId,
     selectedRoleId = selectedRoleId,
     cachedTokenCount = cachedTokenCount,
+    totalPromptTokenCount = totalPromptTokenCount,
+    totalCompletionTokenCount = totalCompletionTokenCount,
+    totalImageTokenCount = totalImageTokenCount,
+    totalReasoningTokenCount = totalReasoningTokenCount,
+    accumulatedCostMicros = accumulatedCostMicros,
+    lastRequestCostMicros = lastRequestCostMicros,
     lastPromptTokenCount = lastPromptTokenCount,
     lastCompletionTokenCount = lastCompletionTokenCount,
     lastCachedTokenCount = lastCachedTokenCount,
@@ -625,6 +717,12 @@ private fun BackupChatDto.toEntity(): ChatEntity = ChatEntity(
     selectedModelId = selectedModelId,
     selectedRoleId = selectedRoleId,
     cachedTokenCount = cachedTokenCount,
+    totalPromptTokenCount = totalPromptTokenCount,
+    totalCompletionTokenCount = totalCompletionTokenCount,
+    totalImageTokenCount = totalImageTokenCount,
+    totalReasoningTokenCount = totalReasoningTokenCount,
+    accumulatedCostMicros = accumulatedCostMicros,
+    lastRequestCostMicros = lastRequestCostMicros,
     lastPromptTokenCount = lastPromptTokenCount,
     lastCompletionTokenCount = lastCompletionTokenCount,
     lastCachedTokenCount = lastCachedTokenCount,

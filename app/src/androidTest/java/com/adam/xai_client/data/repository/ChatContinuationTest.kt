@@ -6,6 +6,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.adam.xai_client.data.local.database.AppDatabase
 import com.adam.xai_client.domain.model.MessageRole
 import com.adam.xai_client.domain.model.MessageUsage
+import com.adam.xai_client.domain.model.withCompactedContext
 import com.adam.xai_client.domain.usecase.withPendingReply
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -14,11 +15,77 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ChatContinuationTest {
+    @Test
+    fun undoRestoresPreviousSummaryAndEditDropsSummariesWithOldText() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val repository = ChatRepository(database)
+            val chat = repository.createChat("Test", "grok-4.7", 1, now = 100)
+            val first = repository.addMessage(chat, MessageRole.USER, "Question")
+            val answer = repository.addMessage(chat, MessageRole.ASSISTANT, "Answer", parentMessageId = first)
+            assertTrue(repository.saveCompaction(chat, answer, 100, "First summary", 3, null))
+
+            val beforeNewMessage = checkNotNull(database.chatDao().getChat(chat)?.updatedAt)
+            val followUp = repository.addMessage(chat, MessageRole.USER, "Follow-up", parentMessageId = answer)
+            assertFalse(repository.saveCompaction(chat, answer, beforeNewMessage, "Stale", 2, null))
+            val response = repository.addMessage(
+                chat, MessageRole.ASSISTANT, "More", parentMessageId = followUp, responseId = "cached"
+            )
+            assertTrue(repository.saveCompaction(chat, response, beforeNewMessage, "New summary", 3, null))
+
+            val compacted = repository.getRequestContext(chat, response)
+            val active = checkNotNull(compacted.messages.withCompactedContext(compacted.compactions).summary)
+            assertEquals("New summary", active.text)
+            assertNull(compacted.messages.last().responseId)
+
+            assertTrue(repository.undoCompaction(chat, active.id))
+            val restored = repository.getRequestContext(chat, response)
+            assertEquals("First summary", restored.messages.withCompactedContext(restored.compactions).summary?.text)
+            assertEquals(listOf(first, answer, followUp, response), restored.messages.map { it.id })
+
+            repository.updateMessageText(first, "Edited", null, 2)
+            assertTrue(repository.getRequestContext(chat, response).compactions.isEmpty())
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun editingCharacterInvalidatesOnlyChatsWhereItIsEnabled() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val chats = ChatRepository(database)
+            val characters = CharacterRepository(database, chats, context.contentResolver)
+            characters.save(null, "Rin", "Before", null)
+            val id = database.characterDao().getCards().single().id
+            val enabled = chats.createChat("Enabled", "grok-4.7", null, characterSelections = mapOf(id to true))
+            val disabled = chats.createChat("Disabled", "grok-4.7", null, characterSelections = mapOf(id to false))
+            chats.addMessage(enabled, MessageRole.ASSISTANT, "Answer", responseId = "enabled-id")
+            chats.addMessage(disabled, MessageRole.ASSISTANT, "Answer", responseId = "disabled-id")
+
+            characters.save(id, "Rin", "After", null)
+            val updated = chats.getRequestContext(enabled, null)
+            assertEquals("After", updated.characters.single().description)
+            assertNull(updated.messages.single().responseId)
+            assertEquals("disabled-id", chats.getMessages(disabled).single().responseId)
+
+            characters.setSelection(enabled, id, false)
+            assertTrue(chats.getRequestContext(enabled, null).characters.isEmpty())
+            assertEquals(false, database.characterDao().getEnabled(enabled, id))
+        } finally {
+            database.close()
+        }
+    }
+
     @Test
     fun eachAnswerKeepsItsOwnUsageUntilEdited() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

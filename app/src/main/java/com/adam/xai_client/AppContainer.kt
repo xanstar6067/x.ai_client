@@ -8,6 +8,8 @@ import com.adam.xai_client.data.remote.api.XaiApiClient
 import com.adam.xai_client.data.remote.client.KtorXaiApiClient
 import com.adam.xai_client.data.repository.ChatAttachmentStorage
 import com.adam.xai_client.data.repository.ChatRepository
+import com.adam.xai_client.data.repository.CharacterRepository
+import com.adam.xai_client.data.repository.CompactionPromptRepository
 import com.adam.xai_client.data.repository.BackupRepository
 import com.adam.xai_client.data.repository.ImageRepository
 import com.adam.xai_client.data.repository.ModelRepository
@@ -16,6 +18,7 @@ import com.adam.xai_client.data.repository.SettingsRepository
 import com.adam.xai_client.data.repository.VideoRepository
 import com.adam.xai_client.domain.token.TokenCounter
 import com.adam.xai_client.domain.usecase.GenerateChatTitleUseCase
+import com.adam.xai_client.domain.usecase.CompactChatUseCase
 import com.adam.xai_client.domain.usecase.SendMessageUseCase
 
 class AppContainer(context: Context) {
@@ -43,7 +46,8 @@ class AppContainer(context: Context) {
         AppDatabase.MIGRATION_15_16,
         AppDatabase.MIGRATION_16_17,
         AppDatabase.MIGRATION_17_18,
-        AppDatabase.MIGRATION_18_19
+        AppDatabase.MIGRATION_18_19,
+        AppDatabase.MIGRATION_19_20
     ).build()
 
     val settingsRepository: SettingsRepository = SettingsRepository(
@@ -59,6 +63,8 @@ class AppContainer(context: Context) {
     val chatAttachmentStorage: ChatAttachmentStorage = ChatAttachmentStorage(appContext)
 
     val chatRepository: ChatRepository = ChatRepository(database)
+    val characterRepository = CharacterRepository(database, chatRepository, appContext.contentResolver)
+    val compactionPromptRepository = CompactionPromptRepository(database.compactionPromptDao())
 
     val roleRepository: RoleRepository = RoleRepository(
         modelRoleDao = database.modelRoleDao(),
@@ -88,6 +94,15 @@ class AppContainer(context: Context) {
     val generateChatTitleUseCase: GenerateChatTitleUseCase = GenerateChatTitleUseCase(
         settingsRepository = settingsRepository,
         apiClient = apiClient
+    )
+
+    val compactChatUseCase = CompactChatUseCase(
+        chatRepository = chatRepository,
+        promptRepository = compactionPromptRepository,
+        settingsRepository = settingsRepository,
+        modelRepository = modelRepository,
+        apiClient = apiClient,
+        tokenCounter = tokenCounter
     )
 
     val sendMessageUseCase: SendMessageUseCase = SendMessageUseCase(

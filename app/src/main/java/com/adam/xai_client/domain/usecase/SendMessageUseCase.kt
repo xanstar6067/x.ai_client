@@ -18,6 +18,8 @@ import com.adam.xai_client.domain.model.MessageAttachment
 import com.adam.xai_client.domain.model.MessageAttachmentKind
 import com.adam.xai_client.domain.model.MessageUsage
 import com.adam.xai_client.domain.model.MessageRole
+import com.adam.xai_client.domain.model.asPrompt
+import com.adam.xai_client.domain.model.withCompactedContext
 import com.adam.xai_client.domain.model.estimatedTokenUsageCostMicros
 import com.adam.xai_client.domain.model.withChatTokenPricing
 import com.adam.xai_client.domain.token.TokenCounter
@@ -55,7 +57,8 @@ class SendMessageUseCase(
         onChatReady: suspend (Long) -> Unit = {},
         addUserMessage: Boolean = true,
         parentMessageId: Long? = null,
-        attachments: List<MessageAttachment> = emptyList()
+        attachments: List<MessageAttachment> = emptyList(),
+        characterSelections: Map<Long, Boolean> = emptyMap()
     ): Long {
         val text = input.trim()
         if (text.isBlank() && attachments.isEmpty() && (addUserMessage || parentMessageId == null)) {
@@ -82,7 +85,8 @@ class SendMessageUseCase(
             title = titleSeed.asChatTitle(),
             selectedModelId = modelId,
             selectedRoleId = effectiveRoleId,
-            now = now
+            now = now,
+            characterSelections = characterSelections
         )
         val effectiveModelSettings = modelSettings.copy(chatId = targetChatId)
 
@@ -120,12 +124,12 @@ class SendMessageUseCase(
         val selectedModel = (modelRepository.getModel(modelId) ?: AiModel(id = modelId))
             .withChatTokenPricing(modelId)
 
-        val history = userMessageId?.let { chatRepository.getMessageLineage(targetChatId, it) }
-            ?: chatRepository.getMessages(targetChatId)
-        val contextHistory = effectiveModelSettings.contextMessageLimit
-            .takeIf { it > 0 }
-            ?.let { limit -> history.takeLast(limit) }
-            ?: history
+        val context = chatRepository.getRequestContext(targetChatId, userMessageId)
+        val instructions = listOf(effectiveRole?.prompt.orEmpty().trim(), context.characters.asPrompt())
+            .filter { it.isNotBlank() }
+            .joinToString("\n\n")
+        val compacted = context.messages.withCompactedContext(context.compactions, effectiveModelSettings.contextMessageLimit)
+        val contextHistory = compacted.messages
         val canUseResponsesContinuation = modelId.usesResponsesApiPath(effectiveModelSettings, contextHistory)
         val responseContinuation = if (
             canUseResponsesContinuation &&
@@ -136,10 +140,10 @@ class SendMessageUseCase(
         } else {
             null
         }
-        suspend fun buildRequestMessages(history: List<Message>, includeRole: Boolean): List<ApiChatMessage> = buildList {
-            val systemPrompt = effectiveRole?.prompt.orEmpty().trim()
-            if (systemPrompt.isNotBlank() && includeRole) {
-                add(ApiChatMessage(role = MessageRole.SYSTEM.apiName, content = systemPrompt))
+        suspend fun buildRequestMessages(history: List<Message>, includePrefix: Boolean): List<ApiChatMessage> = buildList {
+            if (includePrefix) {
+                if (instructions.isNotBlank()) add(ApiChatMessage(role = MessageRole.SYSTEM.apiName, content = instructions))
+                compacted.summary?.let { add(it.toApiMessage()) }
             }
             history
                 .filter { it.role != MessageRole.SYSTEM }
@@ -152,6 +156,7 @@ class SendMessageUseCase(
                                 message.role == MessageRole.ASSISTANT
                             },
                             attachments = message.attachments.toApiAttachments(
+                                apiClient = apiClient,
                                 apiKey = settings.apiKey,
                                 baseUrl = settings.baseUrl
                             )
@@ -162,7 +167,7 @@ class SendMessageUseCase(
         val continuedHistory = responseContinuation?.messagesAfterPreviousResponse
         val requestMessages = buildRequestMessages(
             history = continuedHistory ?: contextHistory,
-            includeRole = responseContinuation == null
+            includePrefix = responseContinuation == null
         )
         fun stream(messages: List<ApiChatMessage>, previousResponseId: String?) = apiClient.streamChatRequest(
             apiKey = settings.apiKey,
@@ -195,7 +200,7 @@ class SendMessageUseCase(
                 initialRequest.recoverMissingPreviousResponse {
                     val earlierMessages = buildRequestMessages(
                         history = contextHistory.dropLast(continuedHistory.size),
-                        includeRole = true
+                        includePrefix = true
                     )
                     stream(earlierMessages + requestMessages, previousResponseId = null)
                 }
@@ -302,33 +307,33 @@ class SendMessageUseCase(
         )
     }
 
-    private suspend fun List<MessageAttachment>.toApiAttachments(
-        apiKey: String,
-        baseUrl: String
-    ): List<ApiMessageAttachment> {
-        return map { attachment ->
-            val bytes = attachment.readChatBytes()
-            when (attachment.kind) {
-                MessageAttachmentKind.IMAGE -> ApiMessageAttachment(
-                    kind = ApiMessageAttachmentKind.IMAGE,
-                    dataUrl = "data:${attachment.mimeType};base64,${Base64.getEncoder().encodeToString(bytes)}"
-                )
-                MessageAttachmentKind.DOCUMENT -> {
-                    val uploaded = apiClient.uploadFile(
-                        apiKey = apiKey,
-                        baseUrl = baseUrl,
-                        fileName = attachment.displayName,
-                        mimeType = attachment.mimeType,
-                        bytes = bytes
-                    )
-                    ApiMessageAttachment(
-                        kind = ApiMessageAttachmentKind.DOCUMENT,
-                        fileId = uploaded.id
-                    )
-                }
-                MessageAttachmentKind.VIDEO -> throw UserFacingException("Видео в текстовом чате не поддерживается.")
-            }
+}
+
+internal suspend fun List<MessageAttachment>.toApiAttachments(
+    apiClient: XaiApiClient,
+    apiKey: String,
+    baseUrl: String
+): List<ApiMessageAttachment> = map { attachment ->
+    val bytes = attachment.readChatBytes()
+    when (attachment.kind) {
+        MessageAttachmentKind.IMAGE -> ApiMessageAttachment(
+            kind = ApiMessageAttachmentKind.IMAGE,
+            dataUrl = "data:${attachment.mimeType};base64,${Base64.getEncoder().encodeToString(bytes)}"
+        )
+        MessageAttachmentKind.DOCUMENT -> {
+            val uploaded = apiClient.uploadFile(
+                apiKey = apiKey,
+                baseUrl = baseUrl,
+                fileName = attachment.displayName,
+                mimeType = attachment.mimeType,
+                bytes = bytes
+            )
+            ApiMessageAttachment(
+                kind = ApiMessageAttachmentKind.DOCUMENT,
+                fileId = uploaded.id
+            )
         }
+        MessageAttachmentKind.VIDEO -> throw UserFacingException("Видео в текстовом чате не поддерживается.")
     }
 }
 

@@ -7,6 +7,9 @@ import androidx.room.TypeConverters
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.adam.xai_client.data.local.dao.AiModelDao
 import com.adam.xai_client.data.local.dao.ChatDao
+import com.adam.xai_client.data.local.dao.ChatCompactionDao
+import com.adam.xai_client.data.local.dao.CharacterDao
+import com.adam.xai_client.data.local.dao.CompactionPromptDao
 import com.adam.xai_client.data.local.dao.ChatModelSettingsDao
 import com.adam.xai_client.data.local.dao.ImageChatDao
 import com.adam.xai_client.data.local.dao.ImageMessageDao
@@ -17,6 +20,10 @@ import com.adam.xai_client.data.local.dao.VideoMessageDao
 import com.adam.xai_client.data.local.entity.AiModelEntity
 import com.adam.xai_client.data.local.entity.ChatModelSettingsEntity
 import com.adam.xai_client.data.local.entity.ChatEntity
+import com.adam.xai_client.data.local.entity.ChatCompactionEntity
+import com.adam.xai_client.data.local.entity.CharacterCardEntity
+import com.adam.xai_client.data.local.entity.ChatCharacterEntity
+import com.adam.xai_client.data.local.entity.CompactionPromptEntity
 import com.adam.xai_client.data.local.entity.ImageChatEntity
 import com.adam.xai_client.data.local.entity.ImageMessageEntity
 import com.adam.xai_client.data.local.entity.MessageEntity
@@ -34,14 +41,21 @@ import com.adam.xai_client.data.local.entity.VideoMessageEntity
         ImageChatEntity::class,
         ImageMessageEntity::class,
         VideoChatEntity::class,
-        VideoMessageEntity::class
+        VideoMessageEntity::class,
+        CharacterCardEntity::class,
+        ChatCharacterEntity::class,
+        CompactionPromptEntity::class,
+        ChatCompactionEntity::class
     ],
-    version = 19,
+    version = 20,
     exportSchema = true
 )
 @TypeConverters(RoomConverters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
+    abstract fun characterDao(): CharacterDao
+    abstract fun compactionPromptDao(): CompactionPromptDao
+    abstract fun chatCompactionDao(): ChatCompactionDao
     abstract fun messageDao(): MessageDao
     abstract fun aiModelDao(): AiModelDao
     abstract fun modelRoleDao(): ModelRoleDao
@@ -287,6 +301,59 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_18_19 = object : Migration(18, 19) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE messages ADD COLUMN usage TEXT")
+            }
+        }
+
+        val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE character_cards (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        avatar BLOB
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE chat_characters (
+                        chatId INTEGER NOT NULL,
+                        characterId INTEGER NOT NULL,
+                        enabled INTEGER NOT NULL,
+                        PRIMARY KEY(chatId, characterId),
+                        FOREIGN KEY(chatId) REFERENCES chats(id) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(characterId) REFERENCES character_cards(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX index_chat_characters_characterId ON chat_characters(characterId)")
+                db.execSQL(
+                    """
+                    CREATE TABLE compaction_prompts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        text TEXT NOT NULL,
+                        active INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE chat_compactions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        chatId INTEGER NOT NULL,
+                        boundaryMessageId INTEGER NOT NULL,
+                        text TEXT NOT NULL,
+                        tokenCount INTEGER NOT NULL,
+                        FOREIGN KEY(chatId) REFERENCES chats(id) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(boundaryMessageId) REFERENCES messages(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX index_chat_compactions_chatId ON chat_compactions(chatId)")
+                db.execSQL("CREATE INDEX index_chat_compactions_boundaryMessageId ON chat_compactions(boundaryMessageId)")
             }
         }
 

@@ -4,12 +4,17 @@ import androidx.room.withTransaction
 import com.adam.xai_client.domain.model.MessageUsage
 import com.adam.xai_client.data.local.database.AppDatabase
 import com.adam.xai_client.data.local.entity.ChatEntity
+import com.adam.xai_client.data.local.entity.ChatCharacterEntity
+import com.adam.xai_client.data.local.entity.ChatCompactionEntity
 import com.adam.xai_client.data.local.entity.MessageEntity
 import com.adam.xai_client.domain.model.Chat
 import com.adam.xai_client.domain.model.ChatModelSettings
 import com.adam.xai_client.domain.model.Message
 import com.adam.xai_client.domain.model.MessageAttachment
 import com.adam.xai_client.domain.model.MessageRole
+import com.adam.xai_client.domain.model.CharacterReference
+import com.adam.xai_client.domain.model.ChatCompaction
+import com.adam.xai_client.domain.model.onBranch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
@@ -22,6 +27,8 @@ class ChatRepository(
     private val chatDao = database.chatDao()
     private val messageDao = database.messageDao()
     private val chatModelSettingsDao = database.chatModelSettingsDao()
+    private val characterDao = database.characterDao()
+    private val compactionDao = database.chatCompactionDao()
 
     val chats: Flow<List<Chat>> = chatDao.observeChats()
         .map { entities -> entities.map { it.asDomain() } }
@@ -54,13 +61,19 @@ class ChatRepository(
         }
     }
 
+    fun observeCompactions(chatId: Long?): Flow<List<ChatCompaction>> {
+        if (chatId == null) return flowOf(emptyList())
+        return compactionDao.observe(chatId).map { compactions -> compactions.map { it.asDomain() } }
+    }
+
     suspend fun createChat(
         title: String,
         selectedModelId: String?,
         selectedRoleId: Long?,
-        now: Long = System.currentTimeMillis()
-    ): Long {
-        return chatDao.insertChat(
+        now: Long = System.currentTimeMillis(),
+        characterSelections: Map<Long, Boolean> = emptyMap()
+    ): Long = database.withTransaction {
+        val chatId = chatDao.insertChat(
             ChatEntity(
                 title = title,
                 createdAt = now,
@@ -69,6 +82,11 @@ class ChatRepository(
                 selectedRoleId = selectedRoleId
             )
         )
+        val selections = characterSelections.mapNotNull { (id, enabled) ->
+            if (characterDao.cardExists(id)) ChatCharacterEntity(chatId, id, enabled) else null
+        }
+        if (selections.isNotEmpty()) characterDao.insertSelections(selections)
+        chatId
     }
 
     suspend fun addMessage(
@@ -151,6 +169,7 @@ class ChatRepository(
             val message = messageDao.getMessage(messageId) ?: return@withTransaction
             val trimmedContent = content.trim()
             if (message.content == trimmedContent) return@withTransaction
+            invalidateCompactionsCovering(message)
             messageDao.updateMessageContent(
                 messageId = messageId,
                 content = trimmedContent,
@@ -165,9 +184,23 @@ class ChatRepository(
 
     suspend fun deleteMessage(messageId: Long) = database.withTransaction {
         val message = messageDao.getMessage(messageId) ?: return@withTransaction
+        invalidateCompactionsCovering(message)
         removeFromBranch(message)
         messageDao.clearChatResponseIds(message.chatId)
         touchChat(message.chatId)
+    }
+
+    private suspend fun invalidateCompactionsCovering(message: MessageEntity) {
+        val compactions = compactionDao.getForChat(message.chatId)
+        if (compactions.isEmpty()) return
+        val childrenByParent = messageDao.getMessages(message.chatId).groupBy { it.parentMessageId }
+        val descendants = mutableSetOf<Long>()
+        val pending = ArrayDeque(listOf(message.id))
+        while (pending.isNotEmpty()) {
+            val id = pending.removeFirst()
+            if (descendants.add(id)) childrenByParent[id].orEmpty().forEach { pending.addLast(it.id) }
+        }
+        compactions.filter { it.boundaryMessageId in descendants }.forEach { compactionDao.delete(it.id) }
     }
 
     internal suspend fun discardPendingReply(messageId: Long) = database.withTransaction {
@@ -213,7 +246,55 @@ class ChatRepository(
 
     suspend fun getMessageLineage(chatId: Long, messageId: Long): List<Message> {
         val entities = messageDao.getMessages(chatId)
-        val byId = entities.associateBy { it.id }
+        return entities.lineage(messageId).mapActivePathWithVersions(entities)
+    }
+
+    internal suspend fun getRequestContext(chatId: Long, messageId: Long?): ChatRequestContext =
+        database.withTransaction {
+            val entities = messageDao.getMessages(chatId)
+            val path = messageId?.let { entities.lineage(it) } ?: entities.activePath()
+            ChatRequestContext(
+                messages = path.map { it.asDomain() },
+                characters = characterDao.getActiveReferences(chatId),
+                compactions = compactionDao.getForChat(chatId).map { it.asDomain() },
+                chatUpdatedAt = chatDao.getChat(chatId)?.updatedAt
+            )
+        }
+
+    internal suspend fun saveCompaction(
+        chatId: Long,
+        boundaryMessageId: Long,
+        expectedChatUpdatedAt: Long,
+        text: String,
+        tokenCount: Int,
+        usage: MessageUsage?
+    ): Boolean = database.withTransaction {
+        val chat = chatDao.getChat(chatId) ?: return@withTransaction false
+        if (chat.updatedAt != expectedChatUpdatedAt || getVisibleTailMessageId(chatId) != boundaryMessageId) {
+            return@withTransaction false
+        }
+        compactionDao.insert(ChatCompactionEntity(
+            chatId = chatId,
+            boundaryMessageId = boundaryMessageId,
+            text = text,
+            tokenCount = tokenCount
+        ))
+        if (usage != null) updateTokenUsage(chatId, usage)
+        invalidateServerContext(chatId)
+        true
+    }
+
+    suspend fun undoCompaction(chatId: Long, compactionId: Long): Boolean = database.withTransaction {
+        val messages = messageDao.getMessages(chatId).activePath().map { it.asDomain() }
+        val current = compactionDao.getForChat(chatId).map { it.asDomain() }.onBranch(messages).lastOrNull()
+        if (current?.id != compactionId) return@withTransaction false
+        compactionDao.delete(compactionId)
+        invalidateServerContext(chatId)
+        true
+    }
+
+    private fun List<MessageEntity>.lineage(messageId: Long): List<MessageEntity> {
+        val byId = associateBy { it.id }
         val lineage = ArrayDeque<MessageEntity>()
         var current = byId[messageId]
         val visited = mutableSetOf<Long>()
@@ -221,7 +302,7 @@ class ChatRepository(
             lineage.addFirst(current)
             current = current.parentMessageId?.let { byId[it] }
         }
-        return lineage.toList().mapActivePathWithVersions(entities)
+        return lineage.toList()
     }
 
     suspend fun getVisibleTailMessageId(chatId: Long): Long? {
@@ -290,6 +371,11 @@ class ChatRepository(
         chatDao.updateChat(current.copy(updatedAt = maxOf(updatedAt, current.updatedAt + 1)))
     }
 
+    internal suspend fun invalidateServerContext(chatId: Long) = database.withTransaction {
+        messageDao.clearChatResponseIds(chatId)
+        touchChat(chatId)
+    }
+
     private suspend fun updateTokenUsage(
         chatId: Long,
         usage: MessageUsage
@@ -352,6 +438,8 @@ class ChatRepository(
                 )
             }
 
+            characterDao.insertSelections(characterDao.getSelections(chatId).map { it.copy(chatId = newChatId) })
+
             val idMap = mutableMapOf<Long, Long>()
             val messages = messageDao.getMessages(chatId)
             messages.forEach { message ->
@@ -371,6 +459,12 @@ class ChatRepository(
                     ?.let(idMap::get)
                     ?.let { activeChildId -> messageDao.updateActiveChild(newMessageId, activeChildId) }
             }
+            val compactions = compactionDao.getForChat(chatId).mapNotNull { compaction ->
+                idMap[compaction.boundaryMessageId]?.let { boundary ->
+                    compaction.copy(id = 0, chatId = newChatId, boundaryMessageId = boundary)
+                }
+            }
+            if (compactions.isNotEmpty()) compactionDao.insertAll(compactions)
             newChatId
         }
     }
@@ -441,3 +535,10 @@ class ChatRepository(
 }
 
 private fun String.asCopyTitle(): String = "$this (копия)"
+
+internal data class ChatRequestContext(
+    val messages: List<Message>,
+    val characters: List<CharacterReference>,
+    val compactions: List<ChatCompaction>,
+    val chatUpdatedAt: Long?
+)

@@ -50,6 +50,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Tune
@@ -58,6 +61,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -92,6 +97,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.adam.xai_client.domain.model.AiModel
+import com.adam.xai_client.ui.characters.CharacterPickerDialog
+import com.adam.xai_client.ui.compaction.CompactChatDialog
+import com.adam.xai_client.ui.compaction.ChatSummaryDialog
+import com.adam.xai_client.domain.model.onBranch
 import com.adam.xai_client.domain.model.ChatModelSettings
 import com.adam.xai_client.domain.model.GROK_43_MODEL_NAME
 import com.adam.xai_client.domain.model.Message
@@ -124,6 +133,11 @@ fun ChatScreen(
     onInputChange: (String) -> Unit,
     onModelSelected: (String) -> Unit,
     onRoleSelected: (Long) -> Unit,
+    onCharacterSelection: (Long, Boolean?) -> Unit,
+    onOpenCharacters: () -> Unit,
+    onCompactionPromptSelected: (Long) -> Unit,
+    onCompactChat: () -> Unit,
+    onUndoCompaction: (Long) -> Unit,
     onSend: () -> Unit,
     onStopSending: () -> Unit,
     onRegenerate: (Long) -> Unit,
@@ -155,6 +169,16 @@ fun ChatScreen(
     val hapticModelInfoOpen = rememberHapticClick { onModelInfoOpenChange(true) }
     val hapticModelSettingsOpen = rememberHapticClick { onModelSettingsOpenChange(true) }
     var isTokenInfoOpen by remember { mutableStateOf(false) }
+    var isCharacterPickerOpen by remember { mutableStateOf(false) }
+    var isChatMenuOpen by remember { mutableStateOf(false) }
+    var isCompactionDialogOpen by remember { mutableStateOf(false) }
+    var openedSummaryId by remember(state.chatId) { mutableStateOf<Long?>(null) }
+    val branchCompactions = remember(state.messages, state.compactions) { state.compactions.onBranch(state.messages) }
+    val markersByMessage = remember(branchCompactions) { branchCompactions.groupBy { it.boundaryMessageId } }
+    val activeSummary = branchCompactions.lastOrNull()
+    val requestModel = state.requestModelLabel
+    val canCompact = state.chatId != null && requestModel != null && state.messages.isNotEmpty() &&
+        state.messages.last().id != activeSummary?.boundaryMessageId && !state.isBusy
     val hapticTokenInfoOpen = rememberHapticClick { isTokenInfoOpen = true }
     var pendingAttachmentKind by remember { mutableStateOf(MessageAttachmentKind.IMAGE) }
     val attachmentPicker = rememberLauncherForActivityResult(
@@ -227,9 +251,25 @@ fun ChatScreen(
                     }
                     IconButton(
                         onClick = hapticModelSettingsOpen,
-                        enabled = state.selectedModelId != null
+                        enabled = state.selectedModelId != null && !state.isCompacting
                     ) {
                         Icon(Icons.Filled.Tune, contentDescription = "Настройки модели")
+                    }
+                    Box {
+                        IconButton(onClick = rememberHapticClick { isChatMenuOpen = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Меню чата")
+                        }
+                        DropdownMenu(expanded = isChatMenuOpen, onDismissRequest = { isChatMenuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Сжать контекст") },
+                                leadingIcon = { Icon(Icons.Default.Summarize, contentDescription = null) },
+                                enabled = canCompact,
+                                onClick = {
+                                    isChatMenuOpen = false
+                                    isCompactionDialogOpen = true
+                                }
+                            )
+                        }
                     }
                 }
             )
@@ -247,7 +287,10 @@ fun ChatScreen(
                 selectedModelLabel = state.requestModelLabel.takeIf { state.redirectedFromModelId != null },
                 selectedRoleId = state.selectedRoleId,
                 onModelSelected = onModelSelected,
-                onRoleSelected = onRoleSelected
+                onRoleSelected = onRoleSelected,
+                activeCharacters = state.characterCards.count { state.characterSelections[it.id] == true },
+                charactersEnabled = !state.isBusy,
+                onOpenCharacters = { isCharacterPickerOpen = true }
             )
             state.redirectedFromModelId?.let { originalModelId ->
                 Surface(
@@ -264,8 +307,11 @@ fun ChatScreen(
                     )
                 }
             }
-            if (state.isSending) {
+            if (state.isBusy) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            if (state.isCompacting) {
+                Text("Сжимаем контекст…", modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             }
             if (state.messages.isEmpty()) {
                 Column(
@@ -298,28 +344,35 @@ fun ChatScreen(
                             key = { it.id }
                         ) { message ->
                             val isLastMessage = message.id == state.messages.lastOrNull()?.id
-                            MessageBubble(
-                                message = message,
-                                isPending = state.isSending &&
-                                    isLastMessage &&
-                                    message.role == MessageRole.ASSISTANT &&
-                                    message.content.isBlank() &&
-                                    message.reasoningContent.isNullOrBlank(),
-                                canRegenerate = !state.isSending &&
-                                    message.role == MessageRole.ASSISTANT,
-                                canResend = !state.isSending &&
-                                    message.role == MessageRole.USER,
-                                canEdit = !state.isSending,
-                                onCopy = { text ->
-                                    clipboardManager.setText(AnnotatedString(text))
-                                },
-                                onRegenerate = { onRegenerate(message.id) },
-                                onResend = { onResendMessage(message.id) },
-                                onPreviousVersion = { onSwitchMessageVersion(message.id, -1) },
-                                onNextVersion = { onSwitchMessageVersion(message.id, 1) },
-                                onEdit = { text -> onUpdateMessage(message.id, text) },
-                                onDelete = { onDeleteMessage(message.id) }
-                            )
+                            Column(Modifier.fillMaxWidth()) {
+                                MessageBubble(
+                                    message = message,
+                                    isPending = state.isSending &&
+                                        isLastMessage &&
+                                        message.role == MessageRole.ASSISTANT &&
+                                        message.content.isBlank() &&
+                                        message.reasoningContent.isNullOrBlank(),
+                                    canRegenerate = !state.isBusy && message.role == MessageRole.ASSISTANT,
+                                    canResend = !state.isBusy && message.role == MessageRole.USER,
+                                    canEdit = !state.isBusy,
+                                    onCopy = { text -> clipboardManager.setText(AnnotatedString(text)) },
+                                    onRegenerate = { onRegenerate(message.id) },
+                                    onResend = { onResendMessage(message.id) },
+                                    onPreviousVersion = { onSwitchMessageVersion(message.id, -1) },
+                                    onNextVersion = { onSwitchMessageVersion(message.id, 1) },
+                                    onEdit = { text -> onUpdateMessage(message.id, text) },
+                                    onDelete = { onDeleteMessage(message.id) }
+                                )
+                                markersByMessage[message.id].orEmpty().forEach { summary ->
+                                    TextButton(
+                                        onClick = { openedSummaryId = summary.id },
+                                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                                    ) {
+                                        Icon(Icons.Default.Summarize, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Text("Контекст сжат", modifier = Modifier.padding(start = 8.dp))
+                                    }
+                                }
+                            }
                         }
                     }
                     ChatNavigationButtons(
@@ -337,6 +390,7 @@ fun ChatScreen(
                 supportsDocumentAttachments = state.supportsDocumentAttachments,
                 webSearchEnabled = state.modelSettings.webSearchEnabled,
                 isSending = state.isSending,
+                isCompacting = state.isCompacting,
                 onInputChange = onInputChange,
                 onWebSearchEnabledChange = onWebSearchEnabledChange,
                 onPickAttachment = { kind ->
@@ -348,6 +402,44 @@ fun ChatScreen(
                 onStopSending = onStopSending
             )
         }
+    }
+
+    if (isCharacterPickerOpen) {
+        CharacterPickerDialog(
+            cards = state.characterCards,
+            selections = state.characterSelections,
+            onSelection = onCharacterSelection,
+            onOpenLibrary = {
+                isCharacterPickerOpen = false
+                onOpenCharacters()
+            },
+            onDismiss = { isCharacterPickerOpen = false }
+        )
+    }
+
+    if (isCompactionDialogOpen && requestModel != null) {
+        CompactChatDialog(
+            model = requestModel,
+            prompts = state.compactionPrompts,
+            onSelectPrompt = onCompactionPromptSelected,
+            onConfirm = {
+                isCompactionDialogOpen = false
+                onCompactChat()
+            },
+            onDismiss = { isCompactionDialogOpen = false }
+        )
+    }
+
+    branchCompactions.firstOrNull { it.id == openedSummaryId }?.let { summary ->
+        ChatSummaryDialog(
+            summary = summary,
+            canUndo = !state.isBusy && summary.id == activeSummary?.id,
+            onUndo = {
+                openedSummaryId = null
+                onUndoCompaction(summary.id)
+            },
+            onDismiss = { openedSummaryId = null }
+        )
     }
 
     if (state.isModelInfoOpen) {
@@ -577,7 +669,10 @@ private fun ChatSelectors(
     selectedModelLabel: String?,
     selectedRoleId: Long?,
     onModelSelected: (String) -> Unit,
-    onRoleSelected: (Long) -> Unit
+    onRoleSelected: (Long) -> Unit,
+    activeCharacters: Int,
+    charactersEnabled: Boolean,
+    onOpenCharacters: () -> Unit
 ) {
     val selectedModel = models.firstOrNull { it.id == selectedModelId }
     val selectedRole = roles.firstOrNull { it.id == selectedRoleId }
@@ -586,7 +681,8 @@ private fun ChatSelectors(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         ChatPicker(
             title = "Модель",
@@ -613,6 +709,11 @@ private fun ChatSelectors(
             onSelect = { onRoleSelected(it.id) },
             modifier = Modifier.weight(0.56f)
         )
+        IconButton(onClick = rememberHapticClick(onOpenCharacters), enabled = charactersEnabled) {
+            BadgedBox(badge = { if (activeCharacters > 0) Badge { Text(activeCharacters.toString()) } }) {
+                Icon(Icons.Default.Groups, contentDescription = "Персонажи")
+            }
+        }
     }
 }
 
@@ -685,6 +786,7 @@ private fun ChatInput(
     supportsDocumentAttachments: Boolean,
     webSearchEnabled: Boolean,
     isSending: Boolean,
+    isCompacting: Boolean,
     onInputChange: (String) -> Unit,
     onWebSearchEnabledChange: (Boolean) -> Unit,
     onPickAttachment: (MessageAttachmentKind) -> Unit,
@@ -737,7 +839,7 @@ private fun ChatInput(
                 ) {
                     Box {
                         AttachmentMenuButton(
-                            enabled = !isSending && (supportsImageAttachments || supportsDocumentAttachments),
+                            enabled = !isSending && !isCompacting && (supportsImageAttachments || supportsDocumentAttachments),
                             supportsImageAttachments = supportsImageAttachments,
                             supportsDocumentAttachments = supportsDocumentAttachments,
                             onPickAttachment = onPickAttachment
@@ -762,7 +864,7 @@ private fun ChatInput(
                             }
                         }
                     )
-                    IconButton(onClick = toggleWebSearch, enabled = !isSending) {
+                    IconButton(onClick = toggleWebSearch, enabled = !isSending && !isCompacting) {
                         Icon(
                             Icons.Filled.Public,
                             contentDescription = if (webSearchEnabled) "Отключить веб-поиск" else "Включить веб-поиск",
@@ -775,7 +877,7 @@ private fun ChatInput(
             FilledIconButton(
                 modifier = Modifier.size(50.dp),
                 onClick = hapticSendOrStop,
-                enabled = isSending || inputText.isNotBlank() || attachments.isNotEmpty()
+                enabled = !isCompacting && (isSending || inputText.isNotBlank() || attachments.isNotEmpty())
             ) {
                 if (isSending) {
                     Icon(Icons.Filled.Stop, contentDescription = "Остановить")

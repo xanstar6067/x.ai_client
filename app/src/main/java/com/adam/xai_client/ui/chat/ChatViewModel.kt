@@ -9,11 +9,16 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.adam.xai_client.AppContainer
 import com.adam.xai_client.data.repository.ChatAttachmentStorage
 import com.adam.xai_client.data.repository.ChatRepository
+import com.adam.xai_client.data.repository.CharacterRepository
+import com.adam.xai_client.data.repository.CompactionPromptRepository
 import com.adam.xai_client.data.repository.ModelRepository
 import com.adam.xai_client.data.repository.RoleRepository
 import com.adam.xai_client.data.repository.SettingsRepository
 import com.adam.xai_client.domain.model.AiModel
 import com.adam.xai_client.domain.model.ChatModelSettings
+import com.adam.xai_client.domain.model.CharacterCard
+import com.adam.xai_client.domain.model.ChatCompaction
+import com.adam.xai_client.domain.model.CompactionPrompts
 import com.adam.xai_client.domain.model.GROK_43_MODEL_ID
 import com.adam.xai_client.domain.model.GROK_43_MODEL_NAME
 import com.adam.xai_client.domain.model.Message
@@ -31,7 +36,9 @@ import com.adam.xai_client.domain.model.isTextChatModel
 import com.adam.xai_client.domain.model.supportsFileAttachments
 import com.adam.xai_client.domain.model.supportsImageInput
 import com.adam.xai_client.domain.model.withChatTokenPricing
+import com.adam.xai_client.domain.model.withCompactedContext
 import com.adam.xai_client.domain.token.TokenCounter
+import com.adam.xai_client.domain.usecase.CompactChatUseCase
 import com.adam.xai_client.domain.usecase.UserFacingException
 import com.adam.xai_client.domain.usecase.SendMessageUseCase
 import com.adam.xai_client.ui.components.toUserMessage
@@ -45,6 +52,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,8 +87,13 @@ data class ChatUiState(
     val inputTokenCount: Int = 0,
     val availableModels: List<AiModel> = emptyList(),
     val availableRoles: List<ModelRole> = emptyList(),
+    val characterCards: List<CharacterCard> = emptyList(),
+    val characterSelections: Map<Long, Boolean> = emptyMap(),
+    val compactions: List<ChatCompaction> = emptyList(),
+    val compactionPrompts: CompactionPrompts = CompactionPrompts(),
     val streamingHapticsEnabled: Boolean = true,
     val isSending: Boolean = false,
+    val isCompacting: Boolean = false,
     val isModelInfoOpen: Boolean = false,
     val isModelSettingsOpen: Boolean = false,
     val error: String? = null
@@ -90,6 +103,8 @@ data class ChatUiState(
 
     val requestModelLabel: String?
         get() = if (redirectedFromModelId != null) GROK_43_MODEL_NAME else selectedModelId
+
+    val isBusy: Boolean get() = isSending || isCompacting
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -97,10 +112,13 @@ class ChatViewModel(
     private val initialChatId: Long?,
     private val attachmentStorage: ChatAttachmentStorage,
     private val chatRepository: ChatRepository,
+    private val characterRepository: CharacterRepository,
+    private val compactionPromptRepository: CompactionPromptRepository,
     private val modelRepository: ModelRepository,
     private val roleRepository: RoleRepository,
     private val settingsRepository: SettingsRepository,
     private val sendMessageUseCase: SendMessageUseCase,
+    private val compactChatUseCase: CompactChatUseCase,
     private val tokenCounter: TokenCounter
 ) : ViewModel() {
     private val chatIdFlow = MutableStateFlow(initialChatId)
@@ -120,6 +138,26 @@ class ChatViewModel(
     }
 
     init {
+        viewModelScope.launch {
+            characterRepository.cards.collect { cards ->
+                _uiState.update { it.copy(characterCards = cards) }
+            }
+        }
+        viewModelScope.launch {
+            chatIdFlow.filterNotNull().flatMapLatest { characterRepository.observeSelections(it) }
+                .collect { selections -> _uiState.update { it.copy(characterSelections = selections) } }
+        }
+        viewModelScope.launch {
+            chatIdFlow.flatMapLatest { chatRepository.observeCompactions(it) }.collect { compactions ->
+                _uiState.update { it.copy(compactions = compactions).withEstimatedNextPromptCost() }
+            }
+        }
+        viewModelScope.launch {
+            compactionPromptRepository.prompts.collect { prompts ->
+                _uiState.update { it.copy(compactionPrompts = prompts) }
+            }
+        }
+
         viewModelScope.launch {
             roleRepository.ensureBuiltInRole()
             if (initialChatId == null) {
@@ -241,6 +279,7 @@ class ChatViewModel(
     }
 
     fun updateMessageText(messageId: Long, content: String) {
+        if (_uiState.value.isBusy) return
         queueChatContextUpdate {
             if (content.isBlank()) {
                 _uiState.update { it.copy(error = "Нельзя сохранить пустое сообщение.") }
@@ -265,7 +304,7 @@ class ChatViewModel(
 
     fun deleteMessage(messageId: Long) {
         viewModelScope.launch {
-            if (_uiState.value.isSending) return@launch
+            if (_uiState.value.isBusy) return@launch
             runCatching {
                 chatRepository.deleteMessage(messageId)
             }.onFailure { throwable ->
@@ -275,6 +314,7 @@ class ChatViewModel(
     }
 
     fun onModelSelected(modelId: String) {
+        if (_uiState.value.isCompacting) return
         _uiState.update {
             it.copy(
                 selectedModelId = modelId,
@@ -301,6 +341,7 @@ class ChatViewModel(
     }
 
     fun onRoleSelected(roleId: Long) {
+        if (_uiState.value.isCompacting) return
         _uiState.update { it.copy(selectedRoleId = roleId, error = null) }
         val selection = _uiState.value
         queueChatContextUpdate {
@@ -315,10 +356,35 @@ class ChatViewModel(
         }
     }
 
+    fun onCharacterSelection(characterId: Long, enabled: Boolean?) {
+        val state = _uiState.value
+        if (state.isBusy) return
+        val chatId = state.chatId
+        if (chatId == null) {
+            _uiState.update {
+                val selections = if (enabled == null) {
+                    it.characterSelections - characterId
+                } else {
+                    it.characterSelections + (characterId to enabled)
+                }
+                it.copy(characterSelections = selections)
+            }
+        } else {
+            queueChatContextUpdate {
+                try {
+                    characterRepository.setSelection(chatId, characterId, enabled)
+                } catch (failure: Exception) {
+                    if (failure is CancellationException) throw failure
+                    _uiState.update { it.copy(error = failure.toUserMessage()) }
+                }
+            }
+        }
+    }
+
     fun sendMessage() = sendFromChat()
 
     private fun sendFromChat(previousUserMessage: Message? = null) {
-        if (sendJob?.isCompleted == false) return
+        if (_uiState.value.isBusy || sendJob?.isCompleted == false) return
         sendJob = viewModelScope.launch {
             val draft = _uiState.value
             val isNew = previousUserMessage == null
@@ -344,6 +410,7 @@ class ChatViewModel(
                         addUserMessage = isNew,
                         parentMessageId = previousUserMessage?.id,
                         attachments = if (isNew) draft.pendingAttachments else emptyList(),
+                        characterSelections = state.characterSelections,
                         onChatReady = { newChatId ->
                             saved = true
                             chatIdFlow.value = newChatId
@@ -373,10 +440,60 @@ class ChatViewModel(
         sendJob?.cancel()
     }
 
+    fun onCompactionPromptSelected(id: Long) {
+        if (_uiState.value.isBusy) return
+        queueChatContextUpdate {
+            try {
+                compactionPromptRepository.setActive(id)
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                _uiState.update { it.copy(error = failure.toUserMessage()) }
+            }
+        }
+    }
+
+    fun compactChat() {
+        val state = _uiState.value
+        val chatId = state.chatId ?: return
+        val modelId = state.selectedModelId ?: return
+        val boundaryId = state.messages.lastOrNull()?.id ?: return
+        if (state.isBusy) return
+        _uiState.update { it.copy(isCompacting = true, error = null) }
+        viewModelScope.launch {
+            try {
+                chatContextUpdateJob?.join()
+                withTimeoutOrNull(SEND_TIMEOUT_MS) {
+                    compactChatUseCase(chatId, boundaryId, modelId)
+                } ?: throw UserFacingException("Время ожидания сводки истекло. Попробуйте ещё раз.")
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                _uiState.update { it.copy(error = failure.toUserMessage()) }
+            } finally {
+                _uiState.update { it.copy(isCompacting = false) }
+            }
+        }
+    }
+
+    fun undoCompaction(id: Long) {
+        val state = _uiState.value
+        val chatId = state.chatId ?: return
+        if (state.isBusy) return
+        queueChatContextUpdate {
+            try {
+                if (!chatRepository.undoCompaction(chatId, id)) {
+                    throw UserFacingException("Сводка больше не активна в этой ветке.")
+                }
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                _uiState.update { it.copy(error = failure.toUserMessage()) }
+            }
+        }
+    }
+
     fun attachFile(uri: Uri, kind: MessageAttachmentKind) {
         viewModelScope.launch {
             val state = _uiState.value
-            if (state.isSending) return@launch
+            if (state.isBusy) return@launch
             if (kind == MessageAttachmentKind.IMAGE && !state.supportsImageAttachments) {
                 _uiState.update { it.copy(error = "Выбранная модель не поддерживает изображения.") }
                 return@launch
@@ -480,7 +597,7 @@ class ChatViewModel(
     fun switchMessageVersion(messageId: Long, direction: Int) {
         viewModelScope.launch {
             val state = _uiState.value
-            if (state.isSending) return@launch
+            if (state.isBusy) return@launch
             runCatching {
                 chatRepository.switchToSiblingVersion(messageId, direction)
             }.onFailure { throwable ->
@@ -611,10 +728,8 @@ class ChatViewModel(
                 ?: AiModel(id = selected, name = selected, isEnabledForChat = true)
             catalogModel.withChatTokenPricing(selected)
         }
-        val contextTokens = modelSettings.contextMessageLimit
-            .takeIf { it > 0 }
-            ?.let { limit -> messages.takeLast(limit).sumOf { it.tokenCount } }
-            ?: chatTokenCount
+        val context = messages.withCompactedContext(compactions, modelSettings.contextMessageLimit)
+        val contextTokens = context.messages.sumOf { it.tokenCount } + (context.summary?.tokenCount ?: 0)
         val promptTokens = (contextTokens + inputTokenCount).coerceAtLeast(0)
         return copy(
             nextPromptCostMicros = estimatedPromptCostMicros(promptTokens, model),
@@ -635,10 +750,13 @@ class ChatViewModel(
                     initialChatId = chatId,
                     attachmentStorage = container.chatAttachmentStorage,
                     chatRepository = container.chatRepository,
+                    characterRepository = container.characterRepository,
+                    compactionPromptRepository = container.compactionPromptRepository,
                     modelRepository = container.modelRepository,
                     roleRepository = container.roleRepository,
                     settingsRepository = container.settingsRepository,
                     sendMessageUseCase = container.sendMessageUseCase,
+                    compactChatUseCase = container.compactChatUseCase,
                     tokenCounter = container.tokenCounter
                 )
             }

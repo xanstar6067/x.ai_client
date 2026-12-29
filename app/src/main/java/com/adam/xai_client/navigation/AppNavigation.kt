@@ -50,6 +50,8 @@ import com.adam.xai_client.ui.models.ModelsViewModel
 import com.adam.xai_client.ui.pricing.PricingScreen
 import com.adam.xai_client.ui.pricing.PricingViewModel
 import com.adam.xai_client.ui.roles.RolesScreen
+import com.adam.xai_client.ui.characters.CharactersScreen
+import com.adam.xai_client.ui.compaction.CompactionPromptsScreen
 import com.adam.xai_client.ui.roles.RolesViewModel
 import com.adam.xai_client.ui.settings.SettingsScreen
 import com.adam.xai_client.ui.settings.SettingsViewModel
@@ -164,6 +166,11 @@ fun XaiChatNavHost(container: AppContainer, onExit: () -> Unit) {
                         onInputChange = viewModel::onInputChange,
                         onModelSelected = viewModel::onModelSelected,
                         onRoleSelected = viewModel::onRoleSelected,
+                        onCharacterSelection = viewModel::onCharacterSelection,
+                        onOpenCharacters = { navController.navigate(Screen.Characters.route) },
+                        onCompactionPromptSelected = viewModel::onCompactionPromptSelected,
+                        onCompactChat = viewModel::compactChat,
+                        onUndoCompaction = viewModel::undoCompaction,
                         onSend = viewModel::sendMessage,
                         onStopSending = viewModel::stopSending,
                         onRegenerate = viewModel::regenerateResponse,
@@ -204,6 +211,11 @@ fun XaiChatNavHost(container: AppContainer, onExit: () -> Unit) {
                         onInputChange = viewModel::onInputChange,
                         onModelSelected = viewModel::onModelSelected,
                         onRoleSelected = viewModel::onRoleSelected,
+                        onCharacterSelection = viewModel::onCharacterSelection,
+                        onOpenCharacters = { navController.navigate(Screen.Characters.route) },
+                        onCompactionPromptSelected = viewModel::onCompactionPromptSelected,
+                        onCompactChat = viewModel::compactChat,
+                        onUndoCompaction = viewModel::undoCompaction,
                         onSend = viewModel::sendMessage,
                         onStopSending = viewModel::stopSending,
                         onRegenerate = viewModel::regenerateResponse,
@@ -233,10 +245,20 @@ fun XaiChatNavHost(container: AppContainer, onExit: () -> Unit) {
                     SettingsMenu(
                         onOpenModels = { navController.navigate(Screen.Models.route) },
                         onOpenRoles = { navController.navigate(Screen.Roles.route) },
+                        onOpenCharacters = { navController.navigate(Screen.Characters.route) },
+                        onOpenCompactionPrompts = { navController.navigate(Screen.CompactionPrompts.route) },
                         onOpenPricing = { navController.navigate(Screen.Pricing.route) },
                         onOpenBackups = { navController.navigate(Screen.Backups.route) },
                         onOpenSettings = { navController.navigate(Screen.Settings.route) }
                     )
+                }
+
+                composable(Screen.Characters.route) {
+                    CharactersScreen(container.characterRepository, onBack = { navController.popBackStack() })
+                }
+
+                composable(Screen.CompactionPrompts.route) {
+                    CompactionPromptsScreen(container.compactionPromptRepository, onBack = { navController.popBackStack() })
                 }
 
                 composable(Screen.Settings.route) {
@@ -404,6 +426,8 @@ private sealed class Screen(val route: String) {
     data object Models : Screen("models")
     data object Pricing : Screen("pricing")
     data object Roles : Screen("roles")
+    data object Characters : Screen("characters")
+    data object CompactionPrompts : Screen("compaction_prompts")
     data object Images : Screen("images")
     data object Videos : Screen("videos")
     data object Backups : Screen("backups")

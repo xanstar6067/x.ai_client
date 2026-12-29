@@ -11,6 +11,8 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,6 +35,8 @@ import com.adam.xai_client.ui.haptics.rememberHapticClick
 internal fun SettingsMenu(
     onOpenModels: () -> Unit,
     onOpenRoles: () -> Unit,
+    onOpenCharacters: () -> Unit,
+    onOpenCompactionPrompts: () -> Unit,
     onOpenPricing: () -> Unit,
     onOpenBackups: () -> Unit,
     onOpenSettings: () -> Unit
@@ -43,6 +47,8 @@ internal fun SettingsMenu(
                 Column {
                     SettingsLink("Модели", Icons.Default.Memory, onOpenModels)
                     SettingsLink("Роли", Icons.Default.Psychology, onOpenRoles)
+                    SettingsLink("Персонажи", Icons.Default.Groups, onOpenCharacters)
+                    SettingsLink("Промпты сжатия", Icons.Default.Summarize, onOpenCompactionPrompts)
                     SettingsLink("Тарифы", Icons.Default.AttachMoney, onOpenPricing)
                     SettingsLink("Резервные копии", Icons.Default.Backup, onOpenBackups)
                     SettingsLink("Настройки приложения", Icons.Default.Settings, onOpenSettings)
