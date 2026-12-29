@@ -1,5 +1,8 @@
 package com.adam.xai_client.data.remote.client
 
+import com.adam.xai_client.data.remote.api.ChatStreamDelta
+import com.adam.xai_client.data.remote.dto.ApiChatMessage
+import com.adam.xai_client.domain.model.ChatModelSettings
 import com.adam.xai_client.domain.model.ImageGenerationOptions
 import com.adam.xai_client.domain.model.ImageQuality
 import io.ktor.client.HttpClient
@@ -7,6 +10,7 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -24,6 +28,60 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KtorXaiApiClientTest {
+    @Test
+    fun `Responses completes on its final event and sends no stream options`() = runBlocking {
+        val events = """
+            data: {"type":"response.created","response":{"id":"pending"}}
+
+            data: {"type":"response.output_text.delta","delta":"Hello"}
+
+            data: {"type":"response.completed","response":{"id":"finished","usage":{"cost_in_usd_ticks":12000}}}
+
+            data: {"type":"error","message":"Event after completion"}
+        """.trimIndent()
+        mockClient(contentType = "text/event-stream") { request ->
+            assertEquals("/v1/responses", request.url.encodedPath)
+            val buffer = Buffer()
+            checkNotNull(request.body).writeTo(buffer)
+            val body = Json.parseToJsonElement(buffer.readUtf8()).jsonObject
+            assertEquals("true", body.getValue("stream").jsonPrimitive.content)
+            assertFalse("stream_options" in body)
+            200 to events
+        }.use { client ->
+            val output = KtorXaiApiClient(client).streamText().toList()
+            assertEquals(2, output.size)
+            assertEquals(ChatStreamDelta(content = "Hello"), output.first())
+            assertEquals("finished", output.last().responseId)
+            assertEquals(12_000L, output.last().tokenUsage?.costInUsdTicks)
+        }
+    }
+
+    @Test
+    fun `Responses rejects a partial answer without its completed event`() = runBlocking {
+        val partial = """
+            data: {"type":"response.created","response":{"id":"pending"}}
+
+            data: {"type":"response.output_text.delta","delta":"Partial"}
+
+        """.trimIndent() + "\n\n"
+        for (ending in listOf("", "data: [DONE]\n\n", """data: {"type":"response.incomplete"}""")) {
+            mockClient(contentType = "text/event-stream") { 200 to (partial + ending) }.use { client ->
+                val output = mutableListOf<ChatStreamDelta>()
+                val failure = runCatching { KtorXaiApiClient(client).streamText().toList(output) }.exceptionOrNull()
+                assertTrue(failure is XaiApiException)
+                assertEquals(listOf(ChatStreamDelta(content = "Partial")), output)
+            }
+        }
+    }
+
+    private fun KtorXaiApiClient.streamText() = streamChatRequest(
+        apiKey = "test",
+        baseUrl = "https://example.test/v1",
+        modelId = "grok-4.7",
+        messages = listOf(ApiChatMessage(role = "user", content = "Hi")),
+        modelSettings = ChatModelSettings()
+    )
+
     @Test
     fun `Image 2 sends quality for generation and editing and legacy omits it`() = runBlocking {
         val requests = mutableListOf<Request>()
@@ -141,7 +199,10 @@ class KtorXaiApiClientTest {
             }
         }
 
-    private fun mockClient(responseFor: (Request) -> Pair<Int, String>) =
+    private fun mockClient(
+        contentType: String = "application/json",
+        responseFor: (Request) -> Pair<Int, String>
+    ) =
         HttpClient(OkHttp) {
             install(ContentNegotiation) {
                 json(Json {
@@ -158,8 +219,8 @@ class KtorXaiApiClientTest {
                         .protocol(Protocol.HTTP_1_1)
                         .code(code)
                         .message("Test response")
-                        .header("Content-Type", "application/json")
-                        .body(body.toResponseBody("application/json".toMediaType()))
+                        .header("Content-Type", contentType)
+                        .body(body.toResponseBody(contentType.toMediaType()))
                         .build()
                 }
             }

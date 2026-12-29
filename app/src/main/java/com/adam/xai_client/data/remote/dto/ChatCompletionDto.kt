@@ -50,9 +50,7 @@ data class ResponsesRequestDto(
     @SerialName("top_p")
     val topP: Double? = null,
     val reasoning: ResponsesReasoningDto? = null,
-    val tools: List<ResponsesToolDto>? = null,
-    @SerialName("stream_options")
-    val streamOptions: StreamOptionsDto? = null
+    val tools: List<ResponsesToolDto>? = null
 )
 
 @Serializable
@@ -122,8 +120,7 @@ fun responsesRequestDto(
     temperature = settings.temperature,
     topP = settings.topP,
     reasoning = settings.reasoningEffort?.let { ResponsesReasoningDto(it.apiName) },
-    tools = listOf(ResponsesToolDto(type = "web_search")).takeIf { settings.webSearchEnabled },
-    streamOptions = StreamOptionsDto(includeUsage = true).takeIf { stream }
+    tools = listOf(ResponsesToolDto(type = "web_search")).takeIf { settings.webSearchEnabled }
 )
 
 private fun String.usesMultiAgentResponsesMessageFormat(): Boolean {
@@ -399,8 +396,6 @@ data class ResponsesStreamEventDto(
     val type: String? = null,
     val delta: String? = null,
     val text: String? = null,
-    @SerialName("response_id")
-    val responseId: String? = null,
     val response: ResponsesResponseDto? = null
 )
 
