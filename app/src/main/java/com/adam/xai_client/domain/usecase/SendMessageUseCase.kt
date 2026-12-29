@@ -1,7 +1,9 @@
 package com.adam.xai_client.domain.usecase
 
+import com.adam.xai_client.data.remote.api.ChatStreamDelta
 import com.adam.xai_client.data.remote.api.TokenUsage
 import com.adam.xai_client.data.remote.api.XaiApiClient
+import com.adam.xai_client.data.remote.client.XaiApiException
 import com.adam.xai_client.data.remote.dto.ApiChatMessage
 import com.adam.xai_client.data.remote.dto.ApiMessageAttachment
 import com.adam.xai_client.data.remote.dto.ApiMessageAttachmentKind
@@ -19,9 +21,15 @@ import com.adam.xai_client.domain.model.estimatedTokenUsageCostMicros
 import com.adam.xai_client.domain.model.withChatTokenPricing
 import com.adam.xai_client.domain.token.TokenCounter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
 import java.io.File
 import java.util.Base64
+import kotlin.time.Duration.Companion.days
 
 class SendMessageUseCase(
     private val chatRepository: ChatRepository,
@@ -112,17 +120,16 @@ class SendMessageUseCase(
             effectiveModelSettings.contextMessageLimit == 0 &&
             !modelId.usesMultiAgentResponsesApiPath()
         ) {
-            contextHistory.responseContinuation()
+            contextHistory.responseContinuation(now)
         } else {
             null
         }
-        val requestHistory = responseContinuation?.messagesAfterPreviousResponse ?: contextHistory
-        val requestMessages = buildList {
+        suspend fun buildRequestMessages(history: List<Message>, includeRole: Boolean): List<ApiChatMessage> = buildList {
             val systemPrompt = effectiveRole?.prompt.orEmpty().trim()
-            if (systemPrompt.isNotBlank() && responseContinuation == null) {
+            if (systemPrompt.isNotBlank() && includeRole) {
                 add(ApiChatMessage(role = MessageRole.SYSTEM.apiName, content = systemPrompt))
             }
-            requestHistory
+            history
                 .filter { it.role != MessageRole.SYSTEM }
                 .forEach { message ->
                     add(
@@ -140,6 +147,20 @@ class SendMessageUseCase(
                     )
                 }
         }
+        val continuedHistory = responseContinuation?.messagesAfterPreviousResponse
+        val requestMessages = buildRequestMessages(
+            history = continuedHistory ?: contextHistory,
+            includeRole = responseContinuation == null
+        )
+        fun stream(messages: List<ApiChatMessage>, previousResponseId: String?) = apiClient.streamChatRequest(
+            apiKey = settings.apiKey,
+            baseUrl = settings.baseUrl,
+            modelId = modelId,
+            messages = messages,
+            modelSettings = effectiveModelSettings,
+            promptCacheKey = targetChatId.toPromptCacheKey().takeIf { settings.promptCachingEnabled },
+            previousResponseId = previousResponseId
+        )
 
         val assistantMessageId = chatRepository.addMessage(
             chatId = targetChatId,
@@ -155,15 +176,19 @@ class SendMessageUseCase(
         var latestUsage: TokenUsage? = null
         var reportedCostTicks: Long? = null
         try {
-            apiClient.streamChatRequest(
-                apiKey = settings.apiKey,
-                baseUrl = settings.baseUrl,
-                modelId = modelId,
-                messages = requestMessages,
-                modelSettings = effectiveModelSettings,
-                promptCacheKey = targetChatId.toPromptCacheKey().takeIf { settings.promptCachingEnabled },
-                previousResponseId = responseContinuation?.previousResponseId
-            ).collect { delta ->
+            val initialRequest = stream(requestMessages, responseContinuation?.previousResponseId)
+            val response = if (continuedHistory != null) {
+                initialRequest.recoverMissingPreviousResponse {
+                    val earlierMessages = buildRequestMessages(
+                        history = contextHistory.dropLast(continuedHistory.size),
+                        includeRole = true
+                    )
+                    stream(earlierMessages + requestMessages, previousResponseId = null)
+                }
+            } else {
+                initialRequest
+            }
+            response.collect { delta ->
                 if (delta.content.isNotEmpty()) {
                     assistantReply.append(delta.content)
                 }
@@ -273,13 +298,15 @@ class SendMessageUseCase(
         val messagesAfterPreviousResponse: List<Message>
     )
 
-    private fun List<Message>.responseContinuation(): ResponseContinuation? {
+    private fun List<Message>.responseContinuation(now: Long): ResponseContinuation? {
         if (isEmpty() || last().role != MessageRole.USER) return null
         val previousResponseIndex = dropLast(1).indexOfLast { message ->
             message.role == MessageRole.ASSISTANT && !message.responseId.isNullOrBlank()
         }
         if (previousResponseIndex < 0) return null
-        val previousResponseId = this[previousResponseIndex].responseId ?: return null
+        val previousResponse = this[previousResponseIndex]
+        if (previousResponse.createdAt <= now - 30.days.inWholeMilliseconds) return null
+        val previousResponseId = previousResponse.responseId ?: return null
         val messagesAfterPreviousResponse = drop(previousResponseIndex + 1)
         if (messagesAfterPreviousResponse.none { it.role == MessageRole.USER }) return null
         return ResponseContinuation(
@@ -324,6 +351,18 @@ class SendMessageUseCase(
         val base64 = Base64.getEncoder().encodeToString(file.readBytes())
         return "data:$mimeType;base64,$base64"
     }
+}
+
+internal fun Flow<ChatStreamDelta>.recoverMissingPreviousResponse(
+    replay: suspend () -> Flow<ChatStreamDelta>
+): Flow<ChatStreamDelta> = flow {
+    var started = false
+    val response = onEach { started = true }.catch { failure ->
+        // The Responses API returns 404 when it cannot resolve previous_response_id.
+        if (started || failure !is XaiApiException || failure.statusCode != 404) throw failure
+        emitAll(replay())
+    }
+    emitAll(response)
 }
 
 class UserFacingException(

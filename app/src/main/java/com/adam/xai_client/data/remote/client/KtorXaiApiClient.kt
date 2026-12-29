@@ -202,7 +202,9 @@ class KtorXaiApiClient(
         promptCacheKey: String?,
         previousResponseId: String?
     ): Flow<ChatStreamDelta> {
-        return if (modelId.usesResponsesApi() || modelSettings.webSearchEnabled || messages.requiresResponsesApi()) {
+        return if (previousResponseId != null || modelId.usesResponsesApi() ||
+            modelSettings.webSearchEnabled || messages.requiresResponsesApi()
+        ) {
             streamResponsesRequest(
                 apiKey = apiKey,
                 baseUrl = baseUrl,
