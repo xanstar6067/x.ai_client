@@ -46,7 +46,6 @@ data class VideoGenerationUiState(
     val preferredResolution: String = "480p",
     val chats: List<VideoChat> = emptyList(),
     val selectedChatId: Long? = null,
-    val isNewChatMode: Boolean = false,
     val messages: List<VideoChatMessage> = emptyList(),
     val videoModels: List<AiModel> = emptyList(),
     val selectedModelId: String? = null,
@@ -185,7 +184,7 @@ class VideoGenerationViewModel(
             val selectedModelId = chatModelId ?: it.selectedModelId
             it.copy(
                 selectedChatId = chatId,
-                isNewChatMode = chatId == null,
+                prompt = "",
                 selectedModelId = selectedModelId,
                 selectedModelLimits = limitsForModelId(selectedModelId, it.videoModels),
                 sourceImageUrl = "",
@@ -200,28 +199,10 @@ class VideoGenerationViewModel(
         _uiState.update {
             it.copy(
                 selectedChatId = null,
-                isNewChatMode = true,
                 messages = emptyList(),
                 prompt = "",
                 sourceImageUrl = "",
                 sourceImageAttachment = null,
-                error = null,
-                message = null
-            )
-        }
-    }
-
-    fun showChatList() {
-        _uiState.update {
-            it.copy(
-                selectedChatId = null,
-                isNewChatMode = false,
-                messages = emptyList(),
-                prompt = "",
-                sourceImageUrl = "",
-                sourceImageAttachment = null,
-                isVideoSettingsOpen = false,
-                isModelInfoOpen = false,
                 error = null,
                 message = null
             )
@@ -236,7 +217,6 @@ class VideoGenerationViewModel(
                         if (state.selectedChatId == chatId) {
                             state.copy(
                                 selectedChatId = null,
-                                isNewChatMode = false,
                                 messages = emptyList(),
                                 sourceImageUrl = "",
                                 sourceImageAttachment = null,
@@ -347,7 +327,6 @@ class VideoGenerationViewModel(
                 _uiState.update {
                     it.copy(
                         selectedChatId = chatId,
-                        isNewChatMode = false,
                         prompt = "",
                         sourceImageUrl = "",
                         sourceImageAttachment = null,

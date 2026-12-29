@@ -9,26 +9,23 @@ import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ChevronLeft
@@ -36,29 +33,26 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,25 +60,30 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.adam.xai_client.domain.model.AiModel
 import com.adam.xai_client.domain.model.GeneratedVideo
 import com.adam.xai_client.domain.model.MessageRole
 import com.adam.xai_client.domain.model.VideoChat
 import com.adam.xai_client.domain.model.VideoChatMessage
 import com.adam.xai_client.ui.components.DropdownSelector
 import com.adam.xai_client.ui.components.ModelInfoDialog
-import com.adam.xai_client.ui.components.SafeSnackbarHost
+import com.adam.xai_client.ui.components.MediaStudioScaffold
+import com.adam.xai_client.ui.components.StudioComposer
+import com.adam.xai_client.ui.components.StudioEmptyPreview
+import com.adam.xai_client.ui.components.StudioHistoryCard
+import com.adam.xai_client.ui.components.StudioSettingsSheet
+import com.adam.xai_client.ui.components.StudioSourceChip
+import com.adam.xai_client.ui.components.studioModelName
 import com.adam.xai_client.ui.components.TransientSnackbar
 import com.adam.xai_client.ui.haptics.UiHapticSignal
 import com.adam.xai_client.ui.haptics.rememberHapticClick
@@ -109,7 +108,7 @@ fun VideoGenerationScreen(
     onDuplicateChat: (Long) -> Unit,
     onVideoSettingsOpenChange: (Boolean) -> Unit,
     onModelInfoOpenChange: (Boolean) -> Unit,
-    onShowChatList: () -> Unit,
+    onSwitchMode: () -> Unit,
     onUpdateUserMessage: (Long, String) -> Unit,
     onDeleteMessage: (Long) -> Unit,
     onGenerate: () -> Unit,
@@ -128,11 +127,9 @@ fun VideoGenerationScreen(
     var pendingSaveMessageId by remember { mutableLongStateOf(0L) }
     var chatPendingDeletion by remember { mutableStateOf<VideoChat?>(null) }
     var chatPendingDuplication by remember { mutableStateOf<VideoChat?>(null) }
-    val isChatOpen = state.selectedChatId != null || state.isNewChatMode
-    val hapticBack = rememberHapticClick(if (isChatOpen) onShowChatList else onBack)
-    val hapticModelInfoOpen = rememberHapticClick { onModelInfoOpenChange(true) }
-    val hapticVideoSettingsOpen = rememberHapticClick { onVideoSettingsOpenChange(true) }
-    val hapticNewChat = rememberHapticClick(UiHapticSignal.Confirm, onNewChat)
+    var historyOpen by rememberSaveable { mutableStateOf(false) }
+    val chatTitle = state.chats.firstOrNull { it.id == state.selectedChatId }?.title
+    val fallbackTitle = "Видео"
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -156,55 +153,30 @@ fun VideoGenerationScreen(
         onShown = onMessageShown
     )
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SafeSnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = if (isChatOpen) "VideoGen чат" else "VideoGen чаты",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = hapticBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = hapticModelInfoOpen,
-                        enabled = isChatOpen && state.selectedModelId != null
-                    ) {
-                        Icon(Icons.Filled.Info, contentDescription = "Лимиты модели")
-                    }
-                    IconButton(
-                        onClick = hapticVideoSettingsOpen,
-                        enabled = isChatOpen && state.selectedModelId != null
-                    ) {
-                        Icon(Icons.Default.Settings, contentDescription = "Настройки генерации")
-                    }
-                }
-            )
+    MediaStudioScaffold(
+        title = if (historyOpen) "История" else chatTitle ?: fallbackTitle,
+        isVideo = true,
+        historyOpen = historyOpen,
+        hasModel = state.selectedModelId != null,
+        isGenerating = state.isGenerating,
+        snackbarHostState = snackbarHostState,
+        onSwitchMode = onSwitchMode,
+        onHistoryChange = { historyOpen = it },
+        onModelInfo = { onModelInfoOpenChange(true) },
+        onNewChat = {
+            onNewChat()
+            historyOpen = false
         },
-        floatingActionButton = {
-            if (!isChatOpen) {
-                FloatingActionButton(
-                    onClick = hapticNewChat,
-                    modifier = Modifier.navigationBarsPadding()
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "Новый видеочат")
-                }
-            }
-        }
+        onBack = onBack
     ) { padding ->
-        if (!isChatOpen) {
+        if (historyOpen) {
             VideoChatList(
                 state = state,
                 padding = padding,
-                onOpenChat = { onChatSelected(it) },
+                onOpenChat = {
+                    if (state.selectedChatId != it) onChatSelected(it)
+                    historyOpen = false
+                },
                 onDuplicateChat = { chatPendingDuplication = it },
                 onDeleteChat = { chatPendingDeletion = it }
             )
@@ -215,7 +187,7 @@ fun VideoGenerationScreen(
                 onPromptChange = onPromptChange,
                 onSourceImageUrlChange = onSourceImageUrlChange,
                 onPickSourceImage = { sourceImagePicker.launch(arrayOf("image/jpeg", "image/png")) },
-                onModelSelected = onModelSelected,
+                onSettings = { onVideoSettingsOpenChange(true) },
                 onUpdateUserMessage = onUpdateUserMessage,
                 onDeleteMessage = onDeleteMessage,
                 onCopyMessage = { text -> clipboardManager.setText(AnnotatedString(text)) },
@@ -238,6 +210,9 @@ fun VideoGenerationScreen(
 
     if (state.isVideoSettingsOpen) {
         VideoSettingsDialog(
+            models = state.videoModels,
+            modelId = state.selectedModelId,
+            onModelSelected = onModelSelected,
             durationSeconds = state.durationSeconds,
             aspectRatio = state.aspectRatio,
             resolution = state.resolution,
@@ -319,91 +294,24 @@ private fun VideoChatList(
     onDeleteChat: (VideoChat) -> Unit
 ) {
     if (state.chats.isEmpty()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.Movie,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "VideoGen чатов пока нет",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(top = 12.dp)
-            )
-        }
-    } else {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(
-                items = state.chats,
-                key = { it.id }
-            ) { chat ->
-                VideoChatCard(
-                    chat = chat,
-                    onClick = { onOpenChat(chat.id) },
-                    onDuplicate = { onDuplicateChat(chat) },
-                    onDelete = { onDeleteChat(chat) }
-                )
-            }
-        }
+        StudioEmptyPreview(Icons.Default.Movie, "Здесь будут проекты с видео", Modifier.padding(padding))
+        return
     }
-}
-
-@Composable
-private fun VideoChatCard(
-    chat: VideoChat,
-    onClick: () -> Unit,
-    onDuplicate: () -> Unit,
-    onDelete: () -> Unit
-) {
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
-    val hapticClick = rememberHapticClick(onClick)
-    val hapticDuplicate = rememberHapticClick(UiHapticSignal.Confirm, onDuplicate)
-    val hapticDelete = rememberHapticClick(UiHapticSignal.Destructive, onDelete)
-
-    Card(
-        onClick = hapticClick,
-        modifier = Modifier.fillMaxWidth()
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(padding),
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 92.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = chat.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = dateFormat.format(Date(chat.updatedAt)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
-            }
-            Spacer(modifier = Modifier.padding(start = 8.dp))
-            IconButton(onClick = hapticDuplicate) {
-                Icon(Icons.Default.ContentCopy, contentDescription = "Скопировать чат")
-            }
-            IconButton(onClick = hapticDelete) {
-                Icon(Icons.Default.Delete, contentDescription = "Удалить чат")
-            }
+        items(state.chats, key = { it.id }) { chat ->
+            StudioHistoryCard(
+                title = chat.title,
+                date = dateFormat.format(Date(chat.updatedAt)),
+                icon = Icons.Default.Movie,
+                onOpen = { onOpenChat(chat.id) },
+                onDuplicate = { onDuplicateChat(chat) },
+                onDelete = { onDeleteChat(chat) }
+            )
         }
     }
 }
@@ -415,7 +323,7 @@ private fun VideoChatContent(
     onPromptChange: (String) -> Unit,
     onSourceImageUrlChange: (String) -> Unit,
     onPickSourceImage: () -> Unit,
-    onModelSelected: (String) -> Unit,
+    onSettings: () -> Unit,
     onUpdateUserMessage: (Long, String) -> Unit,
     onDeleteMessage: (Long) -> Unit,
     onCopyMessage: (String) -> Unit,
@@ -432,41 +340,35 @@ private fun VideoChatContent(
             .padding(padding),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        VideoChatControls(
-            state = state,
-            onModelSelected = onModelSelected
-        )
         if (state.isGenerating) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             Text(
                 text = buildString {
                     append("Генерация видео")
                     state.generationProgress?.let { append(" $it%") }
-                    state.generationRequestId?.let { append(" · $it") }
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
         }
-        if (state.videoModels.isEmpty()) {
-            EmptyHint(
-                text = "Включите модель с video или imagine в названии на странице моделей.",
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            )
-        } else if (state.messages.isEmpty()) {
-            EmptyHint(
-                text = "Опишите видео ниже. После генерации чат сохранится здесь.",
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+        if (state.messages.isEmpty()) {
+            StudioEmptyPreview(
+                icon = Icons.Default.Movie,
+                text = if (state.videoModels.isEmpty()) "Включите видеомодель в каталоге" else "Здесь появится видео",
+                modifier = Modifier.weight(1f)
             )
         } else {
+            val listState = rememberLazyListState(initialFirstVisibleItemIndex = state.messages.lastIndex)
+            LaunchedEffect(state.selectedChatId, state.messages.last().id, state.messages.size) {
+                listState.scrollToItem(state.messages.lastIndex)
+            }
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
+                    .align(Alignment.CenterHorizontally)
+                    .widthIn(max = 680.dp)
                     .fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -494,6 +396,7 @@ private fun VideoChatContent(
         VideoPromptBar(
             state = state,
             onPromptChange = onPromptChange,
+            onSettings = onSettings,
             onSourceImageUrlChange = onSourceImageUrlChange,
             onPickSourceImage = onPickSourceImage,
             onGenerate = onGenerate,
@@ -503,29 +406,10 @@ private fun VideoChatContent(
 }
 
 @Composable
-private fun VideoChatControls(
-    state: VideoGenerationUiState,
-    onModelSelected: (String) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        DropdownSelector(
-            label = if (state.videoModels.isEmpty()) "Нет video-моделей" else "Модель",
-            options = state.videoModels,
-            selectedOption = state.videoModels.firstOrNull { it.id == state.selectedModelId },
-            optionLabel = { model -> model.name.ifBlank { model.id } },
-            onOptionSelected = { onModelSelected(it.id) },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
 private fun VideoSettingsDialog(
+    models: List<AiModel>,
+    modelId: String?,
+    onModelSelected: (String) -> Unit,
     durationSeconds: Int,
     aspectRatio: String,
     resolution: String,
@@ -535,125 +419,85 @@ private fun VideoSettingsDialog(
     onResolutionChange: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val hapticDismiss = rememberHapticClick(onDismiss)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Настройки генерации") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                DropdownSelector(
-                    label = "Длительность",
-                    options = durationOptions,
-                    selectedOption = durationSeconds,
-                    optionLabel = { "$it с" },
-                    onOptionSelected = onDurationChange,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                DropdownSelector(
-                    label = "Формат",
-                    options = aspectRatios,
-                    selectedOption = aspectRatio,
-                    optionLabel = { it },
-                    onOptionSelected = onAspectRatioChange,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                DropdownSelector(
-                    label = "Разрешение",
-                    options = resolutions,
-                    selectedOption = resolution,
-                    optionLabel = { it },
-                    onOptionSelected = onResolutionChange,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = hapticDismiss) {
-                Text("Готово")
-            }
-        }
-    )
+    StudioSettingsSheet(onDismiss = onDismiss) {
+        DropdownSelector(
+            label = if (models.isEmpty()) "Включите модель в каталоге" else "Модель",
+            options = models,
+            selectedOption = models.firstOrNull { it.id == modelId },
+            optionLabel = { studioModelName(it.id, it.name) },
+            onOptionSelected = { onModelSelected(it.id) },
+            modifier = Modifier.fillMaxWidth()
+        )
+        DropdownSelector(
+            label = "Длительность",
+            options = durationOptions,
+            selectedOption = durationSeconds,
+            optionLabel = { "$it с" },
+            onOptionSelected = onDurationChange,
+            modifier = Modifier.fillMaxWidth()
+        )
+        DropdownSelector(
+            label = "Формат",
+            options = aspectRatios,
+            selectedOption = aspectRatio,
+            optionLabel = { it },
+            onOptionSelected = onAspectRatioChange,
+            modifier = Modifier.fillMaxWidth()
+        )
+        DropdownSelector(
+            label = "Разрешение",
+            options = resolutions,
+            selectedOption = resolution,
+            optionLabel = { it },
+            onOptionSelected = onResolutionChange,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
 }
 
 @Composable
 private fun VideoPromptBar(
     state: VideoGenerationUiState,
     onPromptChange: (String) -> Unit,
+    onSettings: () -> Unit,
     onSourceImageUrlChange: (String) -> Unit,
     onPickSourceImage: () -> Unit,
     onGenerate: () -> Unit,
     onStopGeneration: () -> Unit
 ) {
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val generateAndHideKeyboard = {
-        keyboardController?.hide()
-        onGenerate()
-    }
-    val hapticGenerateOrStop = rememberHapticClick(
-        if (state.isGenerating) UiHapticSignal.Destructive else UiHapticSignal.Confirm,
-        if (state.isGenerating) onStopGeneration else generateAndHideKeyboard
-    )
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .imePadding()
-            .navigationBarsPadding()
-            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+    val model = state.videoModels.firstOrNull { it.id == state.selectedModelId }
+    val modelName = studioModelName(state.selectedModelId, model?.name)
+    StudioComposer(
+        prompt = state.prompt,
+        placeholder = "Что происходит в кадре?",
+        settingsSummary = if (modelName.isEmpty()) "Настройки" else "$modelName · ${state.resolution} · ${state.durationSeconds} с",
+        sourceLabel = "Стартовый кадр",
+        sourceUrl = state.sourceImageUrl.takeIf { state.sourceImageAttachment == null },
+        canPickSource = true,
+        isGenerating = state.isGenerating,
+        canGenerate = state.prompt.isNotBlank() && state.selectedModelId != null,
+        actionLabel = "Создать видео",
+        actionIcon = Icons.Default.Movie,
+        onPromptChange = onPromptChange,
+        onSettings = onSettings,
+        onPickSource = onPickSourceImage,
+        onSourceUrlChange = onSourceImageUrlChange,
+        onGenerate = onGenerate,
+        onStop = onStopGeneration
     ) {
-        OutlinedTextField(
-            value = state.sourceImageUrl,
-            onValueChange = onSourceImageUrlChange,
-            label = { Text("URL исходной картинки") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.None,
-                imeAction = ImeAction.Next
-            ),
-            trailingIcon = {
-                IconButton(
-                    onClick = onPickSourceImage,
-                    enabled = !state.isGenerating
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Прикрепить изображение")
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.Bottom
-        ) {
-            OutlinedTextField(
-                value = state.prompt,
-                onValueChange = onPromptChange,
-                label = { Text("Запрос") },
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Sentences,
-                    imeAction = ImeAction.Default
-                ),
-                minLines = 1,
-                maxLines = 4,
-                modifier = Modifier.weight(1f)
+        state.sourceImageUrl.takeIf { it.isNotBlank() }?.let { source ->
+            StudioSourceChip(
+                modifier = Modifier.padding(horizontal = 8.dp),
+                label = source,
+                uri = state.sourceImageAttachment?.filePath?.let { Uri.fromFile(File(it)) },
+                enabled = !state.isGenerating,
+                onRemove = { onSourceImageUrlChange("") }
             )
-            IconButton(
-                onClick = hapticGenerateOrStop,
-                enabled = state.isGenerating ||
-                    (state.prompt.isNotBlank() && state.selectedModelId != null),
-                modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
-            ) {
-                if (state.isGenerating) {
-                    Icon(Icons.Filled.Stop, contentDescription = "Остановить")
-                } else {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Отправить")
-                }
-            }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VideoMessageCard(
     message: VideoChatMessage,
@@ -705,117 +549,111 @@ private fun VideoMessageCard(
     }
     val cancelTextEdit = rememberHapticClick { isTextEditOpen = false }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = if (message.role == MessageRole.USER) "Вы" else "xAI",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-            SelectionContainer {
-                Text(
-                    text = message.content,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = if (message.generatedVideo == null) Int.MAX_VALUE else 3,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            message.sourceImageUrl?.takeIf { it.isNotBlank() }?.let { url ->
-                val displayUrl = if (url.startsWith("/")) {
-                    url.substringAfterLast('/')
+    val result = message.generatedVideo
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(if (result == null) 16.dp else 20.dp),
+        color = if (result == null) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceContainer
+    ) {
+        Column {
+            result?.let { VideoPreview(video = it, aspectRatio = message.aspectRatio) }
+            Column(Modifier.padding(horizontal = 10.dp, vertical = if (result == null) 8.dp else 2.dp)) {
+                if (result == null) {
+                    SelectionContainer {
+                        Text(
+                            text = message.content,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+
+                if (result != null) {
+                    val format = listOfNotNull(message.resolution, message.aspectRatio)
+                    if (format.isNotEmpty()) {
+                        Text(
+                            text = format.joinToString(" · "),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 } else {
-                    url
-                }
-                Text(
-                    text = "Исходная картинка: $displayUrl",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            message.generatedVideo?.let { video ->
-                VideoPreview(video = video, aspectRatio = message.aspectRatio)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(
-                        onClick = hapticSave,
-                        enabled = !isSaving
-                    ) {
-                        if (isSaving) {
-                            CircularProgressIndicator(
-                                modifier = Modifier
-                                    .height(18.dp)
-                                    .aspectRatio(1f),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(Icons.Filled.Save, contentDescription = null)
-                        }
-                        Spacer(Modifier.padding(3.dp))
-                        Text("Сохранить")
+                    message.sourceImageUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                        Text(
+                            text = "Стартовый кадр · ${if (url.startsWith("/")) url.substringAfterLast('/') else url}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (message.role == MessageRole.USER) {
-                    IconButton(
-                        onClick = hapticOpenTextEdit,
-                        enabled = !isGenerating
-                    ) {
-                        Icon(Icons.Default.Edit, contentDescription = "Редактировать")
-                    }
-                }
-                IconButton(
-                    onClick = hapticRequestDelete,
-                    enabled = !isGenerating
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Delete, contentDescription = "Удалить")
-                }
-                if (message.content.isNotBlank()) {
-                    IconButton(onClick = hapticCopy) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Копировать")
+                    if (result != null) {
+                        IconButton(onClick = hapticSave, enabled = !isSaving) {
+                            if (isSaving) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.Save, contentDescription = "Сохранить")
+                            }
+                        }
                     }
-                }
-                if (message.role == MessageRole.ASSISTANT) {
-                    IconButton(
-                        onClick = hapticRegenerate,
-                        enabled = !isGenerating
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Сгенерировать заново")
-                    }
-                }
-                if (message.versionCount > 1) {
-                    Text(
-                        text = "${message.versionIndex}/${message.versionCount}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    IconButton(
-                        onClick = hapticPreviousVersion,
-                        enabled = !isGenerating
-                    ) {
-                        Icon(Icons.Default.ChevronLeft, contentDescription = "Предыдущая версия")
+                    if (message.role == MessageRole.USER) {
+                        IconButton(
+                            onClick = hapticOpenTextEdit,
+                            enabled = !isGenerating
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = "Редактировать")
+                        }
                     }
                     IconButton(
-                        onClick = hapticNextVersion,
+                        onClick = hapticRequestDelete,
                         enabled = !isGenerating
                     ) {
-                        Icon(Icons.Default.ChevronRight, contentDescription = "Следующая версия")
+                        Icon(Icons.Default.Delete, contentDescription = "Удалить")
                     }
-                }
-                if (message.role == MessageRole.USER) {
-                    IconButton(
-                        onClick = hapticGenerateFromUser,
-                        enabled = !isGenerating
-                    ) {
-                        Icon(Icons.Default.ArrowDownward, contentDescription = "Отправить снова")
+                    if (message.content.isNotBlank()) {
+                        IconButton(onClick = hapticCopy) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Копировать")
+                        }
+                    }
+                    if (message.role == MessageRole.ASSISTANT) {
+                        IconButton(
+                            onClick = hapticRegenerate,
+                            enabled = !isGenerating
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Сгенерировать заново")
+                        }
+                    }
+                    if (message.versionCount > 1) {
+                        Text(
+                            text = "${message.versionIndex}/${message.versionCount}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        IconButton(
+                            onClick = hapticPreviousVersion,
+                            enabled = !isGenerating
+                        ) {
+                            Icon(Icons.Default.ChevronLeft, contentDescription = "Предыдущая версия")
+                        }
+                        IconButton(
+                            onClick = hapticNextVersion,
+                            enabled = !isGenerating
+                        ) {
+                            Icon(Icons.Default.ChevronRight, contentDescription = "Следующая версия")
+                        }
+                    }
+                    if (message.role == MessageRole.USER) {
+                        IconButton(
+                            onClick = hapticGenerateFromUser,
+                            enabled = !isGenerating
+                        ) {
+                            Icon(Icons.Default.ArrowDownward, contentDescription = "Отправить снова")
+                        }
                     }
                 }
             }
@@ -875,55 +713,72 @@ private fun VideoMessageCard(
 @Composable
 private fun VideoPreview(video: GeneratedVideo, aspectRatio: String?) {
     val file = remember(video.filePath) { File(video.filePath) }
+    var playerView by remember(video.filePath) { mutableStateOf<VideoView?>(null) }
+    var ready by remember(video.filePath) { mutableStateOf(false) }
+    var started by remember(video.filePath) { mutableStateOf(false) }
+    var failed by remember(video.filePath) { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(aspectRatio.toPreviewRatio()),
+            .aspectRatio(aspectRatio.toPreviewRatio().coerceIn(0.75f, 2f)),
         contentAlignment = Alignment.Center
     ) {
         if (!file.exists()) {
             Text("Не удалось открыть видео")
             return@Box
         }
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { context ->
-                VideoView(context).apply {
-                    val controller = MediaController(context)
-                    controller.setAnchorView(this)
-                    setMediaController(controller)
-                    setVideoPath(file.absolutePath)
-                    setOnPreparedListener { player ->
-                        player.isLooping = false
-                        seekTo(1)
+        key(video.filePath) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { context ->
+                    VideoView(context).apply {
+                        val controller = MediaController(context)
+                        controller.setAnchorView(this)
+                        setMediaController(controller)
+                        setOnPreparedListener { player ->
+                            player.isLooping = false
+                            seekTo(1)
+                            ready = true
+                        }
+                        setOnCompletionListener { started = false }
+                        setOnErrorListener { _, _, _ ->
+                            failed = true
+                            true
+                        }
+                        setVideoPath(file.absolutePath)
                     }
-                }
-            },
-            update = { view ->
-                if (view.tag != video.filePath) {
-                    view.tag = video.filePath
-                    view.setVideoPath(file.absolutePath)
-                    view.seekTo(1)
+                },
+                update = { playerView = it },
+                onRelease = { it.stopPlayback() }
+            )
+        }
+        if (failed) {
+            Text("Не удалось открыть видео")
+        } else if (!started) {
+            Surface(shape = RoundedCornerShape(28.dp), color = Color(0xE810251F), contentColor = Color.White) {
+                IconButton(
+                    onClick = rememberHapticClick {
+                        playerView?.start()
+                        started = true
+                    },
+                    enabled = ready,
+                    modifier = Modifier.size(52.dp)
+                ) {
+                    if (ready) Icon(Icons.Default.PlayArrow, contentDescription = "Воспроизвести видео")
+                    else CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
                 }
             }
-        )
-    }
-}
-
-@Composable
-private fun EmptyHint(
-    text: String,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier.padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        }
+        video.durationSeconds?.let { duration ->
+            Surface(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                shape = RoundedCornerShape(8.dp),
+                color = Color(0xE810251F),
+                contentColor = Color.White
+            ) {
+                Text("$duration с", Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+            }
+        }
     }
 }
 

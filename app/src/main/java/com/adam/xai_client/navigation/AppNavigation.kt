@@ -33,6 +33,14 @@ import com.adam.xai_client.ui.videos.VideoGenerationViewModel
 @Composable
 fun XaiChatNavHost(container: AppContainer) {
     val navController = rememberNavController()
+    fun openStudio(screen: Screen) {
+        navController.navigate(screen.route) {
+            popUpTo(Screen.ChatList.route) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
     val uiHapticsEnabled = container.settingsRepository.uiHapticsEnabled
         .collectAsStateWithLifecycle(initialValue = true)
         .value
@@ -55,8 +63,8 @@ fun XaiChatNavHost(container: AppContainer) {
                 onDuplicateChat = viewModel::duplicateChat,
                 onOpenSettings = { navController.navigate(Screen.Settings.route) },
                 onOpenRoles = { navController.navigate(Screen.Roles.route) },
-                onOpenImages = { navController.navigate(Screen.Images.route) },
-                onOpenVideos = { navController.navigate(Screen.Videos.route) },
+                onOpenImages = { openStudio(Screen.Images) },
+                onOpenVideos = { openStudio(Screen.Videos) },
                 onOpenBackups = { navController.navigate(Screen.Backups.route) },
                 onErrorShown = viewModel::clearError
             )
@@ -227,7 +235,7 @@ fun XaiChatNavHost(container: AppContainer) {
                 onDuplicateChat = viewModel::duplicateChat,
                 onImageSettingsOpenChange = viewModel::setImageSettingsOpen,
                 onModelInfoOpenChange = viewModel::setModelInfoOpen,
-                onShowChatList = viewModel::showChatList,
+                onSwitchMode = { openStudio(Screen.Videos) },
                 onEditFromMessage = viewModel::editFromMessage,
                 onUpdateUserMessage = viewModel::updateUserMessageText,
                 onDeleteMessage = viewModel::deleteMessage,
@@ -264,7 +272,7 @@ fun XaiChatNavHost(container: AppContainer) {
                 onDuplicateChat = viewModel::duplicateChat,
                 onVideoSettingsOpenChange = viewModel::setVideoSettingsOpen,
                 onModelInfoOpenChange = viewModel::setModelInfoOpen,
-                onShowChatList = viewModel::showChatList,
+                onSwitchMode = { openStudio(Screen.Images) },
                 onUpdateUserMessage = viewModel::updateUserMessageText,
                 onDeleteMessage = viewModel::deleteMessage,
                 onGenerate = viewModel::generate,

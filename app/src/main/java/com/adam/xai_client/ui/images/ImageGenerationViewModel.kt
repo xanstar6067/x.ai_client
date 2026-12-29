@@ -46,7 +46,6 @@ data class ImageGenerationUiState(
     val quality: ImageQuality = ImageQuality.AUTO,
     val chats: List<ImageChat> = emptyList(),
     val selectedChatId: Long? = null,
-    val isNewChatMode: Boolean = false,
     val messages: List<ImageChatMessage> = emptyList(),
     val imageModels: List<AiModel> = emptyList(),
     val selectedModelId: String? = null,
@@ -195,7 +194,7 @@ class ImageGenerationViewModel(
                 ?.takeIf { modelId -> it.imageModels.any { model -> model.id == modelId } }
             it.copy(
                 selectedChatId = chatId,
-                isNewChatMode = chatId == null,
+                prompt = "",
                 selectedModelId = chatModelId ?: it.selectedModelId,
                 selectedModelLimits = limitsForModelId(chatModelId ?: it.selectedModelId, it.imageModels),
                 editingMessageId = null,
@@ -211,29 +210,11 @@ class ImageGenerationViewModel(
         _uiState.update {
             it.copy(
                 selectedChatId = null,
-                isNewChatMode = true,
                 messages = emptyList(),
                 prompt = "",
                 sourceImageUrl = "",
                 sourceImageUris = emptyList(),
                 editingMessageId = null,
-                error = null,
-                message = null
-            )
-        }
-    }
-
-    fun showChatList() {
-        _uiState.update {
-            it.copy(
-                selectedChatId = null,
-                isNewChatMode = false,
-                messages = emptyList(),
-                prompt = "",
-                sourceImageUrl = "",
-                sourceImageUris = emptyList(),
-                editingMessageId = null,
-                isImageSettingsOpen = false,
                 error = null,
                 message = null
             )
@@ -248,7 +229,6 @@ class ImageGenerationViewModel(
                         if (state.selectedChatId == chatId) {
                             state.copy(
                                 selectedChatId = null,
-                                isNewChatMode = false,
                                 messages = emptyList(),
                                 editingMessageId = null,
                                 sourceImageUrl = "",
@@ -409,7 +389,6 @@ class ImageGenerationViewModel(
                 _uiState.update {
                     it.copy(
                         selectedChatId = chatId,
-                        isNewChatMode = false,
                         prompt = "",
                         sourceImageUrl = "",
                         sourceImageUris = emptyList(),

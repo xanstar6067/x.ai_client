@@ -10,28 +10,24 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ChevronLeft
@@ -40,29 +36,24 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -76,15 +67,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.adam.xai_client.domain.model.AiModel
 import com.adam.xai_client.domain.model.GeneratedImage
 import com.adam.xai_client.domain.model.ImageQuality
 import com.adam.xai_client.domain.model.supportsImageQuality
@@ -94,7 +83,13 @@ import com.adam.xai_client.domain.model.MessageRole
 import com.adam.xai_client.domain.model.toUsdPerImage
 import com.adam.xai_client.ui.components.DropdownSelector
 import com.adam.xai_client.ui.components.ModelInfoDialog
-import com.adam.xai_client.ui.components.SafeSnackbarHost
+import com.adam.xai_client.ui.components.MediaStudioScaffold
+import com.adam.xai_client.ui.components.StudioComposer
+import com.adam.xai_client.ui.components.StudioEmptyPreview
+import com.adam.xai_client.ui.components.StudioHistoryCard
+import com.adam.xai_client.ui.components.StudioSettingsSheet
+import com.adam.xai_client.ui.components.StudioSourceChip
+import com.adam.xai_client.ui.components.studioModelName
 import com.adam.xai_client.ui.components.TransientSnackbar
 import com.adam.xai_client.ui.haptics.UiHapticSignal
 import com.adam.xai_client.ui.haptics.rememberHapticClick
@@ -121,7 +116,7 @@ fun ImageGenerationScreen(
     onDuplicateChat: (Long) -> Unit,
     onImageSettingsOpenChange: (Boolean) -> Unit,
     onModelInfoOpenChange: (Boolean) -> Unit,
-    onShowChatList: () -> Unit,
+    onSwitchMode: () -> Unit,
     onEditFromMessage: (Long) -> Unit,
     onUpdateUserMessage: (Long, String) -> Unit,
     onDeleteMessage: (Long) -> Unit,
@@ -142,11 +137,9 @@ fun ImageGenerationScreen(
     var pendingSaveMessageId by remember { mutableLongStateOf(0L) }
     var chatPendingDeletion by remember { mutableStateOf<ImageChat?>(null) }
     var chatPendingDuplication by remember { mutableStateOf<ImageChat?>(null) }
-    val isChatOpen = state.selectedChatId != null || state.isNewChatMode
-    val hapticBack = rememberHapticClick(if (isChatOpen) onShowChatList else onBack)
-    val hapticModelInfoOpen = rememberHapticClick { onModelInfoOpenChange(true) }
-    val hapticImageSettingsOpen = rememberHapticClick { onImageSettingsOpenChange(true) }
-    val hapticNewChat = rememberHapticClick(UiHapticSignal.Confirm, onNewChat)
+    var historyOpen by rememberSaveable { mutableStateOf(false) }
+    val chatTitle = state.chats.firstOrNull { it.id == state.selectedChatId }?.title
+    val fallbackTitle = "Изображения"
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -174,55 +167,30 @@ fun ImageGenerationScreen(
         onShown = onMessageShown
     )
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SafeSnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = if (isChatOpen) "ImageGen чат" else "ImageGen чаты",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = hapticBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = hapticModelInfoOpen,
-                        enabled = isChatOpen && state.selectedModelId != null
-                    ) {
-                        Icon(Icons.Filled.Info, contentDescription = "Лимиты модели")
-                    }
-                    IconButton(
-                        onClick = hapticImageSettingsOpen,
-                        enabled = isChatOpen && state.selectedModelId != null
-                    ) {
-                        Icon(Icons.Default.Settings, contentDescription = "Настройки генерации")
-                    }
-                }
-            )
+    MediaStudioScaffold(
+        title = if (historyOpen) "История" else chatTitle ?: fallbackTitle,
+        isVideo = false,
+        historyOpen = historyOpen,
+        hasModel = state.selectedModelId != null,
+        isGenerating = state.isGenerating,
+        snackbarHostState = snackbarHostState,
+        onSwitchMode = onSwitchMode,
+        onHistoryChange = { historyOpen = it },
+        onModelInfo = { onModelInfoOpenChange(true) },
+        onNewChat = {
+            onNewChat()
+            historyOpen = false
         },
-        floatingActionButton = {
-            if (!isChatOpen) {
-                FloatingActionButton(
-                    onClick = hapticNewChat,
-                    modifier = Modifier.navigationBarsPadding()
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "Новый чат изображений")
-                }
-            }
-        }
+        onBack = onBack
     ) { padding ->
-        if (!isChatOpen) {
+        if (historyOpen) {
             ImageChatList(
                 state = state,
                 padding = padding,
-                onOpenChat = { onChatSelected(it) },
+                onOpenChat = {
+                    if (state.selectedChatId != it) onChatSelected(it)
+                    historyOpen = false
+                },
                 onDuplicateChat = { chatPendingDuplication = it },
                 onDeleteChat = { chatPendingDeletion = it }
             )
@@ -238,8 +206,7 @@ fun ImageGenerationScreen(
                     else sourceImagePicker.launch(types)
                 },
                 onRemoveSourceImage = onRemoveSourceImage,
-                onModelSelected = onModelSelected,
-                onImageSettingsOpenChange = onImageSettingsOpenChange,
+                onSettings = { onImageSettingsOpenChange(true) },
                 onEditFromMessage = onEditFromMessage,
                 onUpdateUserMessage = onUpdateUserMessage,
                 onDeleteMessage = onDeleteMessage,
@@ -264,6 +231,9 @@ fun ImageGenerationScreen(
 
     if (state.isImageSettingsOpen) {
         ImageSettingsDialog(
+            models = state.imageModels,
+            modelId = state.selectedModelId,
+            onModelSelected = onModelSelected,
             aspectRatio = state.aspectRatio,
             resolution = state.resolution,
             quality = state.quality.takeIf { state.selectedModelId.supportsImageQuality() },
@@ -344,91 +314,24 @@ private fun ImageChatList(
     onDeleteChat: (ImageChat) -> Unit
 ) {
     if (state.chats.isEmpty()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.Tune,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "ImageGen чатов пока нет",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(top = 12.dp)
-            )
-        }
-    } else {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(
-                items = state.chats,
-                key = { it.id }
-            ) { chat ->
-                ImageChatCard(
-                    chat = chat,
-                    onClick = { onOpenChat(chat.id) },
-                    onDuplicate = { onDuplicateChat(chat) },
-                    onDelete = { onDeleteChat(chat) }
-                )
-            }
-        }
+        StudioEmptyPreview(Icons.Default.Image, "Здесь будут проекты с изображениями", Modifier.padding(padding))
+        return
     }
-}
-
-@Composable
-private fun ImageChatCard(
-    chat: ImageChat,
-    onClick: () -> Unit,
-    onDuplicate: () -> Unit,
-    onDelete: () -> Unit
-) {
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
-    val hapticClick = rememberHapticClick(onClick)
-    val hapticDuplicate = rememberHapticClick(UiHapticSignal.Confirm, onDuplicate)
-    val hapticDelete = rememberHapticClick(UiHapticSignal.Destructive, onDelete)
-
-    Card(
-        onClick = hapticClick,
-        modifier = Modifier.fillMaxWidth()
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(padding),
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 92.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = chat.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = dateFormat.format(Date(chat.updatedAt)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
-            }
-            Spacer(modifier = Modifier.padding(start = 8.dp))
-            IconButton(onClick = hapticDuplicate) {
-                Icon(Icons.Default.ContentCopy, contentDescription = "Скопировать чат")
-            }
-            IconButton(onClick = hapticDelete) {
-                Icon(Icons.Default.Delete, contentDescription = "Удалить чат")
-            }
+        items(state.chats, key = { it.id }) { chat ->
+            StudioHistoryCard(
+                title = chat.title,
+                date = dateFormat.format(Date(chat.updatedAt)),
+                icon = Icons.Default.Image,
+                onOpen = { onOpenChat(chat.id) },
+                onDuplicate = { onDuplicateChat(chat) },
+                onDelete = { onDeleteChat(chat) }
+            )
         }
     }
 }
@@ -441,8 +344,7 @@ private fun ImageChatContent(
     onSourceImageUrlChange: (String) -> Unit,
     onPickSourceImage: () -> Unit,
     onRemoveSourceImage: (Uri) -> Unit,
-    onModelSelected: (String) -> Unit,
-    onImageSettingsOpenChange: (Boolean) -> Unit,
+    onSettings: () -> Unit,
     onEditFromMessage: (Long) -> Unit,
     onUpdateUserMessage: (Long, String) -> Unit,
     onDeleteMessage: (Long) -> Unit,
@@ -461,31 +363,26 @@ private fun ImageChatContent(
             .padding(padding),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        ImageChatControls(
-            state = state,
-            onModelSelected = onModelSelected
-        )
         if (state.isGenerating) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
-        if (state.imageModels.isEmpty()) {
-            EmptyHint(
-                text = "Включите модель с image или imagine в названии на странице моделей.",
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            )
-        } else if (state.messages.isEmpty()) {
-            EmptyHint(
-                text = "Опишите изображение ниже. После генерации чат сохранится здесь.",
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+        if (state.messages.isEmpty()) {
+            StudioEmptyPreview(
+                icon = Icons.Default.Image,
+                text = if (state.imageModels.isEmpty()) "Включите модель изображений в каталоге" else "Здесь появится изображение",
+                modifier = Modifier.weight(1f)
             )
         } else {
+            val listState = rememberLazyListState(initialFirstVisibleItemIndex = state.messages.lastIndex)
+            LaunchedEffect(state.selectedChatId, state.messages.last().id, state.messages.size) {
+                listState.scrollToItem(state.messages.lastIndex)
+            }
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
+                    .align(Alignment.CenterHorizontally)
+                    .widthIn(max = 680.dp)
                     .fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -514,6 +411,7 @@ private fun ImageChatContent(
         ImagePromptBar(
             state = state,
             onPromptChange = onPromptChange,
+            onSettings = onSettings,
             onSourceImageUrlChange = onSourceImageUrlChange,
             onPickSourceImage = onPickSourceImage,
             onRemoveSourceImage = onRemoveSourceImage,
@@ -525,33 +423,10 @@ private fun ImageChatContent(
 }
 
 @Composable
-private fun ImageChatControls(
-    state: ImageGenerationUiState,
-    onModelSelected: (String) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        DropdownSelector(
-            label = if (state.imageModels.isEmpty()) "Нет image-моделей" else "Модель",
-            options = state.imageModels,
-            selectedOption = state.imageModels.firstOrNull { it.id == state.selectedModelId },
-            optionLabel = { model ->
-                model.imagePrice?.let { price ->
-                    "${model.name.ifBlank { model.id }} (${price.toUsdPerImage()} / image)"
-                } ?: model.name.ifBlank { model.id }
-            },
-            onOptionSelected = { onModelSelected(it.id) },
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
 private fun ImageSettingsDialog(
+    models: List<AiModel>,
+    modelId: String?,
+    onModelSelected: (String) -> Unit,
     aspectRatio: String,
     resolution: String,
     quality: ImageQuality?,
@@ -560,46 +435,45 @@ private fun ImageSettingsDialog(
     onQualityChange: (ImageQuality) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val hapticDismiss = rememberHapticClick(onDismiss)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Настройки генерации") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                DropdownSelector(
-                    label = "Формат",
-                    options = aspectRatios,
-                    selectedOption = aspectRatio,
-                    optionLabel = { it },
-                    onOptionSelected = onAspectRatioChange,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                DropdownSelector(
-                    label = "Разрешение",
-                    options = resolutions,
-                    selectedOption = resolution,
-                    optionLabel = { it },
-                    onOptionSelected = onResolutionChange,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (quality != null) {
-                    DropdownSelector(
-                        label = "Качество",
-                        options = ImageQuality.entries,
-                        selectedOption = quality,
-                        optionLabel = { "Качество · ${it.label}" },
-                        onOptionSelected = onQualityChange,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = hapticDismiss) {
-                Text("Готово")
-            }
+    StudioSettingsSheet(onDismiss = onDismiss) {
+        DropdownSelector(
+            label = if (models.isEmpty()) "Включите модель в каталоге" else "Модель",
+            options = models,
+            selectedOption = models.firstOrNull { it.id == modelId },
+            optionLabel = { model ->
+                val name = studioModelName(model.id, model.name)
+                model.imagePrice?.let { "$name · ${it.toUsdPerImage()}" } ?: name
+            },
+            onOptionSelected = { onModelSelected(it.id) },
+            modifier = Modifier.fillMaxWidth()
+        )
+        DropdownSelector(
+            label = "Формат",
+            options = aspectRatios,
+            selectedOption = aspectRatio,
+            optionLabel = { it },
+            onOptionSelected = onAspectRatioChange,
+            modifier = Modifier.fillMaxWidth()
+        )
+        DropdownSelector(
+            label = "Разрешение",
+            options = resolutions,
+            selectedOption = resolution,
+            optionLabel = { it },
+            onOptionSelected = onResolutionChange,
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (quality != null) {
+            DropdownSelector(
+                label = "Качество",
+                options = ImageQuality.entries,
+                selectedOption = quality,
+                optionLabel = { "Качество · ${it.label}" },
+                onOptionSelected = onQualityChange,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
-    )
+    }
 }
 
 @Composable
@@ -614,20 +488,14 @@ private fun SourceImageChip(uri: Uri, enabled: Boolean, onRemove: () -> Unit) {
             }.getOrNull() ?: "Фото"
         }
     }
-    AssistChip(
-        onClick = rememberHapticClick(UiHapticSignal.Destructive, onRemove),
-        enabled = enabled,
-        label = {
-            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
-        },
-        trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Убрать $name") }
-    )
+    StudioSourceChip(name, uri, enabled, onRemove)
 }
 
 @Composable
 private fun ImagePromptBar(
     state: ImageGenerationUiState,
     onPromptChange: (String) -> Unit,
+    onSettings: () -> Unit,
     onSourceImageUrlChange: (String) -> Unit,
     onPickSourceImage: () -> Unit,
     onRemoveSourceImage: (Uri) -> Unit,
@@ -635,113 +503,75 @@ private fun ImagePromptBar(
     onGenerate: () -> Unit,
     onStopGeneration: () -> Unit
 ) {
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val hapticClearEditSource = rememberHapticClick(UiHapticSignal.Destructive, onClearEditSource)
-    val generateAndHideKeyboard = {
-        keyboardController?.hide()
-        onGenerate()
+    val model = state.imageModels.firstOrNull { it.id == state.selectedModelId }
+    val modelName = studioModelName(state.selectedModelId, model?.name)
+    val canPickSource = if (state.sourceImageLimit == 1) {
+        state.editingMessageId == null && state.sourceImageUris.size <= 1
+    } else {
+        state.sourceImageUris.isEmpty() || state.sourceImageCount < state.sourceImageLimit
     }
-    val hapticGenerateOrStop = rememberHapticClick(
-        if (state.isGenerating) UiHapticSignal.Destructive else UiHapticSignal.Confirm,
-        if (state.isGenerating) onStopGeneration else generateAndHideKeyboard
-    )
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .imePadding()
-            .navigationBarsPadding()
-            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+    StudioComposer(
+        prompt = state.prompt,
+        placeholder = "Что создать или изменить?",
+        settingsSummary = if (modelName.isEmpty()) "Настройки" else "$modelName · ${state.resolution.uppercase()}",
+        sourceLabel = "Исходники ${state.sourceImageCount}/${state.sourceImageLimit}",
+        sourceUrl = state.sourceImageUrl.takeIf { state.editingMessageId == null && state.sourceImageUris.isEmpty() },
+        canPickSource = canPickSource,
+        isGenerating = state.isGenerating,
+        canGenerate = state.prompt.isNotBlank() && state.selectedModelId != null &&
+            state.sourceImageCount <= state.sourceImageLimit,
+        actionLabel = if (state.sourceImageCount > 0) "Редактировать" else "Создать",
+        actionIcon = Icons.Default.Image,
+        onPromptChange = onPromptChange,
+        onSettings = onSettings,
+        onPickSource = onPickSourceImage,
+        onSourceUrlChange = onSourceImageUrlChange,
+        onGenerate = onGenerate,
+        onStop = onStopGeneration
     ) {
-        state.editingMessageId?.let {
-            AssistChip(
-                onClick = hapticClearEditSource,
-                label = { Text("Редактируется выбранная картинка") },
-                trailingIcon = {
-                    Icon(Icons.Default.Close, contentDescription = "Сбросить")
-                }
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            if (state.editingMessageId == null && state.sourceImageUris.isEmpty()) {
-                OutlinedTextField(
-                    value = state.sourceImageUrl,
-                    onValueChange = onSourceImageUrlChange,
-                    enabled = !state.isGenerating,
-                    label = { Text("URL исходной картинки") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.None,
-                        imeAction = ImeAction.Next
-                    ),
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
-                LazyRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(state.sourceImageUris, key = { it.toString() }) { uri ->
-                        SourceImageChip(uri, enabled = !state.isGenerating, onRemove = { onRemoveSourceImage(uri) })
+        if (state.sourceImageCount > 0) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (state.editingMessageId != null) {
+                    item {
+                        val path = state.messages.firstOrNull { it.id == state.editingMessageId }?.imageFilePath
+                        StudioSourceChip(
+                            label = "Картинка из истории",
+                            uri = path?.let { Uri.fromFile(java.io.File(it)) },
+                            enabled = !state.isGenerating,
+                            onRemove = onClearEditSource
+                        )
                     }
                 }
-            }
-            IconButton(
-                onClick = onPickSourceImage,
-                enabled = !state.isGenerating && when {
-                    state.sourceImageLimit == 1 -> state.editingMessageId == null && state.sourceImageUris.size <= 1
-                    else -> state.sourceImageUris.isEmpty() || state.sourceImageCount < state.sourceImageLimit
+                if (state.sourceImageUrl.isNotBlank()) {
+                    item {
+                        AssistChip(
+                            onClick = rememberHapticClick(UiHapticSignal.Destructive) { onSourceImageUrlChange("") },
+                            enabled = !state.isGenerating,
+                            label = { Text(state.sourceImageUrl, Modifier.widthIn(max = 160.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Убрать ссылку") }
+                        )
+                    }
                 }
-            ) {
-                Icon(
-                    Icons.Filled.Add,
-                    contentDescription = if (state.sourceImageLimit > 1) "Выбрать до пяти фотографий"
-                    else "Прикрепить изображение"
-                )
+                items(state.sourceImageUris, key = { it.toString() }) { uri ->
+                    SourceImageChip(uri, enabled = !state.isGenerating, onRemove = { onRemoveSourceImage(uri) })
+                }
             }
         }
         if (state.sourceImageCount > state.sourceImageLimit) {
             Text(
                 text = "Для этой модели оставьте одно исходное изображение.",
+                modifier = Modifier.padding(horizontal = 8.dp),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall
             )
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.Bottom
-        ) {
-            OutlinedTextField(
-                value = state.prompt,
-                onValueChange = onPromptChange,
-                label = { Text("Запрос") },
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Sentences,
-                    imeAction = ImeAction.Default
-                ),
-                minLines = 1,
-                maxLines = 4,
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(
-                onClick = hapticGenerateOrStop,
-                enabled = state.isGenerating ||
-                    (state.prompt.isNotBlank() && state.selectedModelId != null &&
-                        state.sourceImageCount <= state.sourceImageLimit),
-                modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
-            ) {
-                if (state.isGenerating) {
-                    Icon(Icons.Filled.Stop, contentDescription = "Остановить")
-                } else {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Отправить")
-                }
-            }
-        }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ImageMessageCard(
     message: ImageChatMessage,
@@ -795,108 +625,93 @@ private fun ImageMessageCard(
     }
     val cancelTextEdit = rememberHapticClick { isTextEditOpen = false }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = if (message.role == MessageRole.USER) "Вы" else "xAI",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-            SelectionContainer {
-                Text(
-                    text = message.content,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = if (message.generatedImage == null) Int.MAX_VALUE else 3,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            message.generatedImage?.let { image ->
-                ImagePreview(image = image)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = hapticImageEdit) {
-                        Icon(Icons.Default.Edit, contentDescription = null)
-                        Spacer(Modifier.padding(3.dp))
-                        Text("Редактировать")
-                    }
-                    TextButton(
-                        onClick = hapticSave,
-                        enabled = !isSaving
-                    ) {
-                        if (isSaving) {
-                            CircularProgressIndicator(
-                                modifier = Modifier
-                                    .height(18.dp)
-                                    .aspectRatio(1f),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(Icons.Filled.Save, contentDescription = null)
-                        }
-                        Spacer(Modifier.padding(3.dp))
-                        Text("Сохранить")
+    val result = message.generatedImage
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(if (result == null) 16.dp else 20.dp),
+        color = if (result == null) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceContainer
+    ) {
+        Column {
+            result?.let { ImagePreview(image = it) }
+            Column(Modifier.padding(horizontal = 10.dp, vertical = if (result == null) 8.dp else 2.dp)) {
+                if (result == null) {
+                    SelectionContainer {
+                        Text(
+                            text = message.content,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
                     }
                 }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (message.role == MessageRole.USER) {
-                    IconButton(
-                        onClick = hapticOpenTextEdit,
-                        enabled = !isGenerating
-                    ) {
-                        Icon(Icons.Default.Edit, contentDescription = "Редактировать")
-                    }
-                }
-                IconButton(
-                    onClick = hapticRequestDelete,
-                    enabled = !isGenerating
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Delete, contentDescription = "Удалить")
-                }
-                if (message.content.isNotBlank()) {
-                    IconButton(onClick = hapticCopy) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Копировать")
+                    if (result != null) {
+                        IconButton(onClick = hapticImageEdit, enabled = !isGenerating) {
+                            Icon(Icons.Default.Edit, contentDescription = "Взять за исходник")
+                        }
+                        IconButton(onClick = hapticSave, enabled = !isSaving) {
+                            if (isSaving) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.Save, contentDescription = "Сохранить")
+                            }
+                        }
                     }
-                }
-                if (message.role == MessageRole.ASSISTANT) {
-                    IconButton(
-                        onClick = hapticRegenerate,
-                        enabled = !isGenerating
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Сгенерировать заново")
-                    }
-                }
-                if (message.versionCount > 1) {
-                    Text(
-                        text = "${message.versionIndex}/${message.versionCount}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    IconButton(
-                        onClick = hapticPreviousVersion,
-                        enabled = !isGenerating
-                    ) {
-                        Icon(Icons.Default.ChevronLeft, contentDescription = "Предыдущая версия")
+                    if (message.role == MessageRole.USER) {
+                        IconButton(
+                            onClick = hapticOpenTextEdit,
+                            enabled = !isGenerating
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = "Редактировать")
+                        }
                     }
                     IconButton(
-                        onClick = hapticNextVersion,
+                        onClick = hapticRequestDelete,
                         enabled = !isGenerating
                     ) {
-                        Icon(Icons.Default.ChevronRight, contentDescription = "Следующая версия")
+                        Icon(Icons.Default.Delete, contentDescription = "Удалить")
                     }
-                }
-                if (message.role == MessageRole.USER) {
-                    IconButton(
-                        onClick = hapticGenerateFromUser,
-                        enabled = !isGenerating
-                    ) {
-                        Icon(Icons.Default.ArrowDownward, contentDescription = "Отправить снова")
+                    if (message.content.isNotBlank()) {
+                        IconButton(onClick = hapticCopy) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Копировать")
+                        }
+                    }
+                    if (message.role == MessageRole.ASSISTANT) {
+                        IconButton(
+                            onClick = hapticRegenerate,
+                            enabled = !isGenerating
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Сгенерировать заново")
+                        }
+                    }
+                    if (message.versionCount > 1) {
+                        Text(
+                            text = "${message.versionIndex}/${message.versionCount}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        IconButton(
+                            onClick = hapticPreviousVersion,
+                            enabled = !isGenerating
+                        ) {
+                            Icon(Icons.Default.ChevronLeft, contentDescription = "Предыдущая версия")
+                        }
+                        IconButton(
+                            onClick = hapticNextVersion,
+                            enabled = !isGenerating
+                        ) {
+                            Icon(Icons.Default.ChevronRight, contentDescription = "Следующая версия")
+                        }
+                    }
+                    if (message.role == MessageRole.USER) {
+                        IconButton(
+                            onClick = hapticGenerateFromUser,
+                            enabled = !isGenerating
+                        ) {
+                            Icon(Icons.Default.ArrowDownward, contentDescription = "Отправить снова")
+                        }
                     }
                 }
             }
@@ -955,46 +770,34 @@ private fun ImageMessageCard(
 
 @Composable
 private fun ImagePreview(image: GeneratedImage) {
-    val bitmap = remember(image) {
-        image.filePath
-            ?.let { BitmapFactory.decodeFile(it) }
-            ?: image.bytes?.let { bytes ->
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    val loaded by produceState<Result<android.graphics.Bitmap?>?>(null, image) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                image.filePath?.let(BitmapFactory::decodeFile)
+                    ?: image.bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
             }
+        }
     }
+    val bitmap = loaded?.getOrNull()
+    val ratio = bitmap?.let { it.width.toFloat() / it.height }?.coerceIn(0.75f, 2f) ?: 1.5f
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(1f),
+            .aspectRatio(ratio),
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {
             Image(
                 bitmap = bitmap.asImageBitmap(),
-                contentDescription = null,
+                contentDescription = "Сгенерированное изображение",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
             )
+        } else if (loaded == null) {
+            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
         } else {
             Text("Не удалось открыть изображение")
         }
-    }
-}
-
-@Composable
-private fun EmptyHint(
-    text: String,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier.padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 
