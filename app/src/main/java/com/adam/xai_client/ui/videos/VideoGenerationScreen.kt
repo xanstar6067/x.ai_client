@@ -755,7 +755,7 @@ private fun VideoPreview(video: GeneratedVideo, aspectRatio: String?) {
         if (failed) {
             Text("Не удалось открыть видео")
         } else if (!started) {
-            Surface(shape = RoundedCornerShape(28.dp), color = Color(0xE810251F), contentColor = Color.White) {
+            Surface(shape = RoundedCornerShape(28.dp), color = Color(0xE81B2636), contentColor = Color.White) {
                 IconButton(
                     onClick = rememberHapticClick {
                         playerView?.start()
@@ -773,7 +773,7 @@ private fun VideoPreview(video: GeneratedVideo, aspectRatio: String?) {
             Surface(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
                 shape = RoundedCornerShape(8.dp),
-                color = Color(0xE810251F),
+                color = Color(0xE81B2636),
                 contentColor = Color.White
             ) {
                 Text("$duration с", Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)

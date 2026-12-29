@@ -66,7 +66,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -99,89 +98,66 @@ internal fun MediaStudioScaffold(
     content: @Composable (PaddingValues) -> Unit
 ) {
     BackHandler(enabled = historyOpen) { onHistoryChange(false) }
-    MediaStudioTheme {
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.surface,
-            contentWindowInsets = WindowInsets(0),
-            snackbarHost = { SafeSnackbarHost(snackbarHostState) },
-            topBar = {
-                Column {
-                    TopAppBar(
-                        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        navigationIcon = {
-                            IconButton(onClick = rememberHapticClick {
-                                if (historyOpen) onHistoryChange(false) else onBack()
-                            }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentWindowInsets = WindowInsets(0),
+        snackbarHost = { SafeSnackbarHost(snackbarHostState) },
+        topBar = {
+            Column {
+                TopAppBar(
+                    title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigationIcon = {
+                        IconButton(onClick = rememberHapticClick {
+                            if (historyOpen) onHistoryChange(false) else onBack()
+                        }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                        }
+                    },
+                    actions = {
+                        if (!historyOpen) {
+                            if (hasModel) {
+                                IconButton(onClick = rememberHapticClick(onModelInfo)) {
+                                    Icon(Icons.Default.Info, contentDescription = "Лимиты модели")
+                                }
                             }
-                        },
-                        actions = {
-                            if (!historyOpen) {
-                                if (hasModel) {
-                                    IconButton(onClick = rememberHapticClick(onModelInfo)) {
-                                        Icon(Icons.Default.Info, contentDescription = "Лимиты модели")
-                                    }
-                                }
-                                IconButton(
-                                    onClick = rememberHapticClick { onHistoryChange(true) },
-                                    enabled = !isGenerating
-                                ) {
-                                    Icon(Icons.Default.History, contentDescription = "История")
-                                }
+                            IconButton(
+                                onClick = rememberHapticClick { onHistoryChange(true) },
+                                enabled = !isGenerating
+                            ) {
+                                Icon(Icons.Default.History, contentDescription = "История")
                             }
                         }
-                    )
-                    StudioModeTabs(isVideo, onSwitchMode)
-                }
-            },
-            floatingActionButton = {
-                if (historyOpen) {
-                    FloatingActionButton(
-                        modifier = Modifier.navigationBarsPadding(),
-                        onClick = rememberHapticClick(UiHapticSignal.Confirm, onNewChat)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = "Новый проект")
                     }
+                )
+                StudioModeTabs(isVideo, onSwitchMode)
+            }
+        },
+        floatingActionButton = {
+            if (historyOpen) {
+                FloatingActionButton(
+                    modifier = Modifier.navigationBarsPadding(),
+                    onClick = rememberHapticClick(UiHapticSignal.Confirm, onNewChat)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Новый проект")
                 }
-            },
-            content = content
-        )
-    }
-}
-
-@Composable
-private fun MediaStudioTheme(content: @Composable () -> Unit) {
-    val base = MaterialTheme.colorScheme
-    val dark = base.surface.luminance() < 0.4f
-    val studio = base.copy(
-        primary = if (dark) Color(0xFFB9EFD3) else Color(0xFF145646),
-        onPrimary = if (dark) Color(0xFF082D21) else Color.White,
-        primaryContainer = if (dark) Color(0xFF2B3833) else Color(0xFFE5EFE9),
-        onPrimaryContainer = if (dark) Color(0xFFF1F8F3) else Color(0xFF12221E),
-        surface = if (dark) Color(0xFF141918) else Color(0xFFF3F5F2),
-        surfaceContainer = if (dark) Color(0xFF212926) else Color.White,
-        surfaceVariant = if (dark) Color(0xFF2B3833) else Color(0xFFE5EFE9),
-        onSurface = if (dark) Color(0xFFF1F8F3) else Color(0xFF12221E),
-        onSurfaceVariant = if (dark) Color(0xFFAABEB4) else Color(0xFF516760),
-        outlineVariant = if (dark) Color(0xFF35453E) else Color(0xFFDCE5DF)
+            }
+        },
+        content = content
     )
-    MaterialTheme(colorScheme = studio, content = content)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun StudioSettingsSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    MediaStudioTheme {
-        ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
-            Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text("Настройки генерации", style = MaterialTheme.typography.titleLarge)
-                content()
-                Button(onClick = rememberHapticClick(onDismiss), modifier = Modifier.align(Alignment.End)) {
-                    Text("Готово")
-                }
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Настройки генерации", style = MaterialTheme.typography.titleLarge)
+            content()
+            Button(onClick = rememberHapticClick(onDismiss), modifier = Modifier.align(Alignment.End)) {
+                Text("Готово")
             }
         }
     }
