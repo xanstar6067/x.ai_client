@@ -109,6 +109,15 @@ class ChatViewModel(
 
     private var latestModels: List<AiModel> = emptyList()
     private var sendJob: Job? = null
+    private var chatContextUpdateJob: Job? = null
+
+    private fun queueChatContextUpdate(update: suspend () -> Unit) {
+        val previousUpdate = chatContextUpdateJob
+        chatContextUpdateJob = viewModelScope.launch {
+            previousUpdate?.join()
+            update()
+        }
+    }
 
     init {
         viewModelScope.launch {
@@ -232,10 +241,10 @@ class ChatViewModel(
     }
 
     fun updateMessageText(messageId: Long, content: String) {
-        viewModelScope.launch {
+        queueChatContextUpdate {
             if (content.isBlank()) {
                 _uiState.update { it.copy(error = "Нельзя сохранить пустое сообщение.") }
-                return@launch
+                return@queueChatContextUpdate
             }
             runCatching {
                 val message = _uiState.value.messages.firstOrNull { it.id == messageId }
@@ -248,7 +257,6 @@ class ChatViewModel(
                     reasoningContent = message?.reasoningContent,
                     tokenCount = tokenCount
                 )
-                _uiState.value.chatId?.let { chatRepository.touchChat(it) }
             }.onFailure { throwable ->
                 _uiState.update { it.copy(error = throwable.toUserMessage()) }
             }
@@ -279,13 +287,14 @@ class ChatViewModel(
             ).withEstimatedNextPromptCost()
         }
         updateAvailableModels(modelId)
-        viewModelScope.launch {
+        val selection = _uiState.value
+        queueChatContextUpdate {
             settingsRepository.setLastSelectedModelId(modelId)
-            _uiState.value.chatId?.let { chatId ->
+            selection.chatId?.let { chatId ->
                 chatRepository.updateChatSelection(
                     chatId = chatId,
                     selectedModelId = modelId,
-                    selectedRoleId = _uiState.value.selectedRoleId
+                    selectedRoleId = selection.selectedRoleId
                 )
             }
         }
@@ -294,12 +303,13 @@ class ChatViewModel(
 
     fun onRoleSelected(roleId: Long) {
         _uiState.update { it.copy(selectedRoleId = roleId, error = null) }
-        viewModelScope.launch {
+        val selection = _uiState.value
+        queueChatContextUpdate {
             settingsRepository.setLastSelectedRoleId(roleId)
-            _uiState.value.chatId?.let { chatId ->
+            selection.chatId?.let { chatId ->
                 chatRepository.updateChatSelection(
                     chatId = chatId,
-                    selectedModelId = _uiState.value.selectedModelId,
+                    selectedModelId = selection.selectedModelId,
                     selectedRoleId = roleId
                 )
             }
@@ -323,6 +333,7 @@ class ChatViewModel(
 
             runCatching {
                 withTimeout(SEND_TIMEOUT_MS) {
+                    chatContextUpdateJob?.join()
                     val state = _uiState.value
                     sendMessageUseCase(
                         chatId = state.chatId,
@@ -430,6 +441,7 @@ class ChatViewModel(
     fun regenerateResponse(messageId: Long) {
         if (sendJob?.isActive == true) return
         sendJob = viewModelScope.launch {
+            chatContextUpdateJob?.join()
             val state = _uiState.value
             if (state.isSending || state.chatId == null) return@launch
 
@@ -487,6 +499,7 @@ class ChatViewModel(
     fun resendFromUserMessage(messageId: Long) {
         if (sendJob?.isActive == true) return
         sendJob = viewModelScope.launch {
+            chatContextUpdateJob?.join()
             val state = _uiState.value
             if (state.isSending || state.chatId == null) return@launch
 

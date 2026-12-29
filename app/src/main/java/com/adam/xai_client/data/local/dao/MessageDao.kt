@@ -39,8 +39,8 @@ interface MessageDao {
         tokenCount: Int?
     )
 
-    @Query("UPDATE messages SET responseId = NULL WHERE id = :messageId")
-    suspend fun clearResponseId(messageId: Long)
+    @Query("UPDATE messages SET responseId = NULL WHERE chatId = :chatId AND responseId IS NOT NULL")
+    suspend fun clearChatResponseIds(chatId: Long)
 
     @Query("UPDATE messages SET activeChildMessageId = :activeChildMessageId WHERE id = :messageId")
     suspend fun updateActiveChild(messageId: Long, activeChildMessageId: Long?)

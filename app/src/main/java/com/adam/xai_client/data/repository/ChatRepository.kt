@@ -119,21 +119,45 @@ class ChatRepository(
         )
     }
 
+    suspend fun completeAssistantMessage(
+        chatId: Long,
+        messageId: Long,
+        content: String,
+        reasoningContent: String?,
+        responseId: String?,
+        tokenCount: Int,
+        expectedChatUpdatedAt: Long
+    ) = database.withTransaction {
+        val chat = chatDao.getChat(chatId) ?: return@withTransaction
+        messageDao.updateMessageContent(
+            messageId = messageId,
+            content = content,
+            reasoningContent = reasoningContent,
+            responseId = responseId.takeIf { chat.updatedAt == expectedChatUpdatedAt },
+            tokenCount = tokenCount
+        )
+    }
+
     suspend fun updateMessageText(
         messageId: Long,
         content: String,
         reasoningContent: String?,
         tokenCount: Int
     ) {
-        val trimmedContent = content.trim()
-        messageDao.updateMessageContent(
-            messageId = messageId,
-            content = trimmedContent,
-            reasoningContent = reasoningContent,
-            responseId = null,
-            tokenCount = tokenCount
-        )
-        messageDao.clearResponseId(messageId)
+        database.withTransaction {
+            val message = messageDao.getMessage(messageId) ?: return@withTransaction
+            val trimmedContent = content.trim()
+            if (message.content == trimmedContent) return@withTransaction
+            messageDao.updateMessageContent(
+                messageId = messageId,
+                content = trimmedContent,
+                reasoningContent = reasoningContent,
+                responseId = null,
+                tokenCount = tokenCount
+            )
+            messageDao.clearChatResponseIds(message.chatId)
+            touchChat(message.chatId)
+        }
     }
 
     suspend fun deleteMessage(messageId: Long) {
@@ -231,20 +255,26 @@ class ChatRepository(
         selectedModelId: String?,
         selectedRoleId: Long?,
         updatedAt: Long = System.currentTimeMillis()
-    ) {
-        val current = chatDao.getChat(chatId) ?: return
+    ): Long = database.withTransaction {
+        val current = chatDao.getChat(chatId) ?: return@withTransaction updatedAt
+        if (current.selectedModelId == selectedModelId && current.selectedRoleId == selectedRoleId) {
+            return@withTransaction current.updatedAt
+        }
+        val selectionUpdatedAt = maxOf(updatedAt, current.updatedAt + 1)
         chatDao.updateChat(
             current.copy(
                 selectedModelId = selectedModelId,
                 selectedRoleId = selectedRoleId,
-                updatedAt = updatedAt
+                updatedAt = selectionUpdatedAt
             )
         )
+        messageDao.clearChatResponseIds(chatId)
+        selectionUpdatedAt
     }
 
-    suspend fun touchChat(chatId: Long, updatedAt: Long = System.currentTimeMillis()) {
-        val current = chatDao.getChat(chatId) ?: return
-        chatDao.updateChat(current.copy(updatedAt = updatedAt))
+    suspend fun touchChat(chatId: Long, updatedAt: Long = System.currentTimeMillis()) = database.withTransaction {
+        val current = chatDao.getChat(chatId) ?: return@withTransaction
+        chatDao.updateChat(current.copy(updatedAt = maxOf(updatedAt, current.updatedAt + 1)))
     }
 
     suspend fun updateTokenUsage(
@@ -267,11 +297,11 @@ class ChatRepository(
         chatId: Long,
         title: String,
         updatedAt: Long = System.currentTimeMillis()
-    ) {
+    ) = database.withTransaction {
         val trimmedTitle = title.trim()
-        if (trimmedTitle.isBlank()) return
-        val current = chatDao.getChat(chatId) ?: return
-        chatDao.updateChat(current.copy(title = trimmedTitle, updatedAt = updatedAt))
+        if (trimmedTitle.isBlank()) return@withTransaction
+        val current = chatDao.getChat(chatId) ?: return@withTransaction
+        chatDao.updateChat(current.copy(title = trimmedTitle, updatedAt = maxOf(updatedAt, current.updatedAt + 1)))
     }
 
     suspend fun deleteChat(chatId: Long) {

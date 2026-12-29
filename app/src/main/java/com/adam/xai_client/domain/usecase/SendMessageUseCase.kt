@@ -76,13 +76,15 @@ class SendMessageUseCase(
         )
         val effectiveModelSettings = modelSettings.copy(chatId = targetChatId)
 
-        if (chatId != null) {
+        val chatUpdatedAt = if (chatId != null) {
             chatRepository.updateChatSelection(
                 chatId = targetChatId,
                 selectedModelId = modelId,
                 selectedRoleId = effectiveRoleId,
                 updatedAt = now
             )
+        } else {
+            now
         }
         if (effectiveModelSettings.hasCustomValues) {
             chatRepository.updateModelSettings(targetChatId, effectiveModelSettings, now)
@@ -195,8 +197,7 @@ class SendMessageUseCase(
                 if (delta.reasoningContent.isNotEmpty()) {
                     reasoningContent.append(delta.reasoningContent)
                 }
-                val responseId = delta.responseId?.takeIf { it.isNotBlank() }
-                    ?.also { assistantResponseId = it }
+                delta.responseId?.takeIf { it.isNotBlank() }?.let { assistantResponseId = it }
                 delta.tokenUsage?.let { usage ->
                     latestUsage = usage
                     usage.costInUsdTicks?.let { reportedCostTicks = it }
@@ -206,14 +207,6 @@ class SendMessageUseCase(
                         messageId = assistantMessageId,
                         content = assistantReply.toString(),
                         reasoningContent = reasoningContent.toString().ifBlank { null }
-                    )
-                }
-                responseId?.let {
-                    chatRepository.updateMessageContent(
-                        messageId = assistantMessageId,
-                        content = assistantReply.toString(),
-                        reasoningContent = reasoningContent.toString().ifBlank { null },
-                        responseId = it
                     )
                 }
             }
@@ -254,12 +247,14 @@ class SendMessageUseCase(
             )
         }
 
-        chatRepository.updateMessageContent(
+        chatRepository.completeAssistantMessage(
+            chatId = targetChatId,
             messageId = assistantMessageId,
             content = finalReply,
             reasoningContent = finalReasoning.ifBlank { null },
             responseId = assistantResponseId,
-            tokenCount = tokenCounter.countMessage(finalReply, finalReasoning)
+            tokenCount = tokenCounter.countMessage(finalReply, finalReasoning),
+            expectedChatUpdatedAt = chatUpdatedAt
         )
         chatRepository.touchChat(targetChatId)
         if (isFirstUserMessage && text.isNotBlank()) {
