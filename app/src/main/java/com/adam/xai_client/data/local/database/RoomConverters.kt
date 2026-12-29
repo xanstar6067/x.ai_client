@@ -1,5 +1,6 @@
 package com.adam.xai_client.data.local.database
 
+import com.adam.xai_client.domain.model.MessageUsage
 import androidx.room.TypeConverter
 import com.adam.xai_client.domain.model.MessageAttachment
 import com.adam.xai_client.domain.model.MessageRole
@@ -12,6 +13,14 @@ class RoomConverters {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
+
+    @TypeConverter
+    fun usageToString(value: MessageUsage?): String? =
+        value?.let { json.encodeToString(MessageUsage.serializer(), it) }
+
+    @TypeConverter
+    fun stringToUsage(value: String?): MessageUsage? =
+        value?.let { json.decodeFromString(MessageUsage.serializer(), it) }
 
     @TypeConverter
     fun messageRoleToString(role: MessageRole): String = role.name

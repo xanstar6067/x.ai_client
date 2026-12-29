@@ -49,6 +49,7 @@ internal fun MessageEntity.asDomain(): Message = Message(
     reasoningContent = reasoningContent,
     responseId = responseId,
     tokenCount = tokenCount ?: 0,
+    usage = usage,
     parentMessageId = parentMessageId,
     activeChildMessageId = activeChildMessageId,
     createdAt = createdAt

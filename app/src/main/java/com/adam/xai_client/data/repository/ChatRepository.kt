@@ -1,7 +1,7 @@
 package com.adam.xai_client.data.repository
 
 import androidx.room.withTransaction
-import com.adam.xai_client.data.remote.api.TokenUsage
+import com.adam.xai_client.domain.model.MessageUsage
 import com.adam.xai_client.data.local.database.AppDatabase
 import com.adam.xai_client.data.local.entity.ChatEntity
 import com.adam.xai_client.data.local.entity.MessageEntity
@@ -126,7 +126,8 @@ class ChatRepository(
         reasoningContent: String?,
         responseId: String?,
         tokenCount: Int,
-        expectedChatUpdatedAt: Long
+        expectedChatUpdatedAt: Long,
+        usage: MessageUsage? = null
     ) = database.withTransaction {
         val chat = chatDao.getChat(chatId) ?: return@withTransaction
         messageDao.updateMessageContent(
@@ -134,8 +135,10 @@ class ChatRepository(
             content = content,
             reasoningContent = reasoningContent,
             responseId = responseId.takeIf { chat.updatedAt == expectedChatUpdatedAt },
-            tokenCount = tokenCount
+            tokenCount = tokenCount,
+            usage = usage
         )
+        if (usage != null) updateTokenUsage(chatId, usage)
     }
 
     suspend fun updateMessageText(
@@ -287,10 +290,9 @@ class ChatRepository(
         chatDao.updateChat(current.copy(updatedAt = maxOf(updatedAt, current.updatedAt + 1)))
     }
 
-    suspend fun updateTokenUsage(
+    private suspend fun updateTokenUsage(
         chatId: Long,
-        usage: TokenUsage,
-        costMicros: Long
+        usage: MessageUsage
     ) {
         chatDao.updateTokenUsage(
             chatId = chatId,
@@ -299,7 +301,7 @@ class ChatRepository(
             cachedTokens = usage.cachedTokens,
             reasoningTokens = usage.reasoningTokens,
             imageTokens = usage.imageTokens,
-            costMicros = costMicros
+            costMicros = usage.costMicros
         )
     }
 

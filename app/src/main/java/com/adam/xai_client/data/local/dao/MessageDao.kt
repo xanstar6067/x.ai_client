@@ -1,5 +1,6 @@
 package com.adam.xai_client.data.local.dao
 
+import com.adam.xai_client.domain.model.MessageUsage
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -30,13 +31,14 @@ interface MessageDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessages(messages: List<MessageEntity>)
 
-    @Query("UPDATE messages SET content = :content, reasoningContent = :reasoningContent, responseId = COALESCE(:responseId, responseId), tokenCount = :tokenCount WHERE id = :messageId")
+    @Query("UPDATE messages SET content = :content, reasoningContent = :reasoningContent, responseId = COALESCE(:responseId, responseId), tokenCount = :tokenCount, usage = :usage WHERE id = :messageId")
     suspend fun updateMessageContent(
         messageId: Long,
         content: String,
         reasoningContent: String?,
         responseId: String?,
-        tokenCount: Int?
+        tokenCount: Int?,
+        usage: MessageUsage? = null
     )
 
     @Query("UPDATE messages SET responseId = NULL WHERE chatId = :chatId AND responseId IS NOT NULL")

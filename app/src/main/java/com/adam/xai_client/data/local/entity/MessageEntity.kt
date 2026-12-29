@@ -1,5 +1,6 @@
 package com.adam.xai_client.data.local.entity
 
+import com.adam.xai_client.domain.model.MessageUsage
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -31,5 +32,6 @@ data class MessageEntity(
     val tokenCount: Int? = null,
     val parentMessageId: Long? = null,
     val activeChildMessageId: Long? = null,
-    val createdAt: Long
+    val createdAt: Long,
+    val usage: MessageUsage? = null
 )

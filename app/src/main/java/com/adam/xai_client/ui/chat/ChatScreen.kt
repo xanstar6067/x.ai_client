@@ -401,6 +401,7 @@ private fun ChatNavigationButtons(
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
+    if (!listState.canScrollBackward && !listState.canScrollForward) return
     val placement by remember(messages, listState) {
         derivedStateOf {
             val layoutInfo = listState.layoutInfo

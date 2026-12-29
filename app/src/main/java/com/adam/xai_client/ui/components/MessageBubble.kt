@@ -1,6 +1,13 @@
 package com.adam.xai_client.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,12 +75,12 @@ fun MessageBubble(
     val bubbleColor = if (isUser) {
         MaterialTheme.colorScheme.primaryContainer
     } else {
-        MaterialTheme.colorScheme.surfaceVariant
+        MaterialTheme.colorScheme.surfaceContainer
     }
     val textColor = if (isUser) {
         MaterialTheme.colorScheme.onPrimaryContainer
     } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+        MaterialTheme.colorScheme.onSurface
     }
     val reasoning = message.reasoningContent.orEmpty().trim()
     val visibleContent = message.content.ifBlank {
@@ -125,22 +132,23 @@ fun MessageBubble(
         }
     }
 
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
-    ) {
-        Box(
-            modifier = Modifier.fillMaxWidth(0.86f),
-            contentAlignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
-        ) {
+    val edge = if (isUser) Alignment.End else Alignment.Start
+    var showInfo by rememberSaveable(message.id) { mutableStateOf(false) }
+    var showMenu by rememberSaveable(message.id) { mutableStateOf(false) }
+    Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = edge) {
+        Box(Modifier.fillMaxWidth(0.86f), contentAlignment = if (isUser) Alignment.TopEnd else Alignment.TopStart) {
             Surface(
                 color = bubbleColor,
                 contentColor = textColor,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(
+                    topStart = 19.dp, topEnd = 19.dp,
+                    bottomStart = if (isUser) 19.dp else 6.dp,
+                    bottomEnd = if (isUser) 6.dp else 19.dp
+                ),
                 modifier = Modifier.widthIn(min = 48.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (!isUser && reasoning.isNotBlank()) {
@@ -188,60 +196,50 @@ fun MessageBubble(
                             }
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = buildString {
-                                if (message.tokenCount > 0) {
-                                    append("${message.tokenCount} ток.")
-                                }
-                                if (message.versionCount > 1) {
-                                    if (isNotEmpty()) append(" ")
-                                    append("${message.versionIndex}/${message.versionCount}")
-                                }
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = textColor.copy(alpha = 0.72f)
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (canEdit) {
-                                IconButton(onClick = openEdit) {
-                                    Icon(Icons.Filled.Edit, contentDescription = "Редактировать")
-                                }
-                            }
-                            IconButton(onClick = requestDelete) {
-                                Icon(Icons.Filled.Delete, contentDescription = "Удалить")
-                            }
-                            if (copyText.isNotBlank()) {
-                                IconButton(onClick = copyMessage) {
-                                    Icon(Icons.Filled.ContentCopy, contentDescription = "Копировать")
-                                }
-                            }
-                            if (canRegenerate) {
-                                IconButton(onClick = hapticRegenerate) {
-                                    Icon(Icons.Filled.Refresh, contentDescription = "Сгенерировать заново")
-                                }
-                            }
-                            if (!isPending && message.versionCount > 1) {
-                                IconButton(onClick = hapticPreviousVersion) {
-                                    Icon(Icons.Filled.ChevronLeft, contentDescription = "Предыдущая версия")
-                                }
-                                IconButton(onClick = hapticNextVersion) {
-                                    Icon(Icons.Filled.ChevronRight, contentDescription = "Следующая версия")
-                                }
-                            }
-                            if (canResend) {
-                                IconButton(onClick = hapticResend) {
-                                    Icon(Icons.Filled.ArrowDownward, contentDescription = "Отправить снова")
-                                }
-                            }
+                }
+            }
+        }
+        FlowRow(
+            horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+            verticalArrangement = Arrangement.Center
+        ) {
+            if (!isPending && message.versionCount > 1) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MessageAction(Icons.Filled.ChevronLeft, "Предыдущая версия", hapticPreviousVersion)
+                    Text("${message.versionIndex}/${message.versionCount}", style = MaterialTheme.typography.labelSmall)
+                    MessageAction(Icons.Filled.ChevronRight, "Следующая версия", hapticNextVersion)
+                }
+            }
+            Row {
+                if (isUser && canEdit) MessageAction(Icons.Filled.Edit, "Редактировать", openEdit)
+                if (canRegenerate) MessageAction(Icons.Filled.Refresh, "Сгенерировать заново", hapticRegenerate)
+                if (copyText.isNotBlank()) MessageAction(Icons.Filled.ContentCopy, "Копировать", copyMessage)
+                Box {
+                    MessageAction(Icons.Outlined.Info, "Сведения о сообщении", rememberHapticClick { showInfo = true })
+                    if (showInfo) MessageInfoMenu(message, onDismiss = { showInfo = false })
+                }
+                Box {
+                    MessageAction(Icons.Filled.MoreVert, "Другие действия", rememberHapticClick { showMenu = true })
+                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        if (canResend) {
+                            DropdownMenuItem(
+                                text = { Text("Отправить снова") },
+                                leadingIcon = { Icon(Icons.Filled.ArrowDownward, null) },
+                                onClick = { showMenu = false; hapticResend() }
+                            )
                         }
+                        if (!isUser && canEdit) {
+                            DropdownMenuItem(
+                                text = { Text("Редактировать") },
+                                leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                                onClick = { showMenu = false; openEdit() }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Удалить") },
+                            leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                            onClick = { showMenu = false; requestDelete() }
+                        )
                     }
                 }
             }
@@ -295,6 +293,13 @@ fun MessageBubble(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun MessageAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(32.dp, 36.dp)) {
+        Icon(icon, label, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

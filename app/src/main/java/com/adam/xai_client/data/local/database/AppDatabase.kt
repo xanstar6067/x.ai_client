@@ -36,7 +36,7 @@ import com.adam.xai_client.data.local.entity.VideoMessageEntity
         VideoChatEntity::class,
         VideoMessageEntity::class
     ],
-    version = 18,
+    version = 19,
     exportSchema = true
 )
 @TypeConverters(RoomConverters::class)
@@ -281,6 +281,12 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE image_messages ADD COLUMN costInUsdTicks INTEGER")
                 db.execSQL("ALTER TABLE video_messages ADD COLUMN costInUsdTicks INTEGER")
+            }
+        }
+
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN usage TEXT")
             }
         }
 

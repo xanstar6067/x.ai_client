@@ -16,6 +16,7 @@ import com.adam.xai_client.domain.model.AiModel
 import com.adam.xai_client.domain.model.Message
 import com.adam.xai_client.domain.model.MessageAttachment
 import com.adam.xai_client.domain.model.MessageAttachmentKind
+import com.adam.xai_client.domain.model.MessageUsage
 import com.adam.xai_client.domain.model.MessageRole
 import com.adam.xai_client.domain.model.estimatedTokenUsageCostMicros
 import com.adam.xai_client.domain.model.withChatTokenPricing
@@ -221,18 +222,7 @@ class SendMessageUseCase(
                     )
                 }
             }
-            latestUsage?.let { usage ->
-                // xAI reports 10 billion ticks per dollar. Chats store millionths of a dollar.
-                val costMicros = reportedCostTicks?.div(10_000L) ?: estimatedTokenUsageCostMicros(
-                    promptTokens = usage.promptTokens,
-                    completionTokens = usage.completionTokens,
-                    cachedTokens = usage.cachedTokens,
-                    imageTokens = usage.imageTokens,
-                    model = selectedModel
-                )
-                chatRepository.updateTokenUsage(targetChatId, usage, costMicros)
-            }
-
+            val messageUsage = latestUsage?.toMessageUsage(reportedCostTicks, selectedModel)
             val finalReply = assistantReply.toString().trim()
             val finalReasoning = reasoningContent.toString().trim()
             if (finalReply.isBlank() && finalReasoning.isBlank()) {
@@ -253,7 +243,8 @@ class SendMessageUseCase(
                     reasoningContent = finalReasoning.ifBlank { null },
                     responseId = assistantResponseId,
                     tokenCount = tokenCount,
-                    expectedChatUpdatedAt = chatUpdatedAt
+                    expectedChatUpdatedAt = chatUpdatedAt,
+                    usage = messageUsage
                 )
             }
         }
@@ -399,3 +390,19 @@ class MessageSendFailedException(
     override val message: String,
     cause: Throwable?
 ) : Exception(message, cause)
+
+internal fun TokenUsage.toMessageUsage(reportedTicks: Long?, model: AiModel?): MessageUsage =
+    MessageUsage(
+        promptTokens = promptTokens,
+        completionTokens = completionTokens,
+        totalTokens = totalTokens.takeIf { it > 0 } ?: (promptTokens + completionTokens),
+        cachedTokens = cachedTokens,
+        reasoningTokens = reasoningTokens,
+        imageTokens = imageTokens,
+        costInUsdTicks = reportedTicks,
+        estimatedCostMicros = if (reportedTicks == null && model != null &&
+            (model.promptTextTokenPrice != null || model.completionTextTokenPrice != null)
+        ) {
+            estimatedTokenUsageCostMicros(promptTokens, completionTokens, cachedTokens, imageTokens, model)
+        } else null
+    )

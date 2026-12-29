@@ -1,5 +1,6 @@
 package com.adam.xai_client.data.repository
 
+import com.adam.xai_client.domain.model.MessageUsage
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -446,7 +447,7 @@ private data class ImportedBackup(
     }
 }
 
-private data class BackupMediaEntry(
+internal data class BackupMediaEntry(
     val archivePath: String,
     val sourceFile: File? = null,
     val bytes: ByteArray? = null
@@ -468,7 +469,7 @@ data class BackupImportSummary(
 
 @Serializable
 private data class ChatBackupDto(
-    val schemaVersion: Int = 6,
+    val schemaVersion: Int = 7,
     val exportedAt: Long,
     val chats: List<BackupChatDto>,
     val messages: List<BackupMessageDto>,
@@ -481,7 +482,7 @@ private data class ChatBackupDto(
 )
 
 @Serializable
-private data class BackupAttachmentDto(
+internal data class BackupAttachmentDto(
     val kind: com.adam.xai_client.domain.model.MessageAttachmentKind,
     val displayName: String,
     val mimeType: String,
@@ -506,7 +507,7 @@ private data class BackupChatDto(
 )
 
 @Serializable
-private data class BackupMessageDto(
+internal data class BackupMessageDto(
     val id: Long,
     val chatId: Long,
     val role: String,
@@ -515,6 +516,7 @@ private data class BackupMessageDto(
     val reasoningContent: String?,
     val responseId: String? = null,
     val tokenCount: Int?,
+    val usage: MessageUsage? = null,
     val parentMessageId: Long?,
     val activeChildMessageId: Long?,
     val createdAt: Long
@@ -629,7 +631,7 @@ private fun BackupChatDto.toEntity(): ChatEntity = ChatEntity(
     lastReasoningTokenCount = lastReasoningTokenCount
 )
 
-private fun MessageEntity.toBackup(mediaEntries: MutableList<BackupMediaEntry>): BackupMessageDto {
+internal fun MessageEntity.toBackup(mediaEntries: MutableList<BackupMediaEntry>): BackupMessageDto {
     val backupAttachments = attachments.mapIndexed { index, attachment ->
         val file = File(attachment.filePath)
         val archivePath = if (file.exists()) {
@@ -662,13 +664,14 @@ private fun MessageEntity.toBackup(mediaEntries: MutableList<BackupMediaEntry>):
         reasoningContent = reasoningContent,
         responseId = responseId,
         tokenCount = tokenCount,
+        usage = usage,
         parentMessageId = parentMessageId,
         activeChildMessageId = activeChildMessageId,
         createdAt = createdAt
     )
 }
 
-private fun BackupMessageDto.toEntity(restoredAttachments: List<com.adam.xai_client.domain.model.MessageAttachment>): MessageEntity = MessageEntity(
+internal fun BackupMessageDto.toEntity(restoredAttachments: List<com.adam.xai_client.domain.model.MessageAttachment>): MessageEntity = MessageEntity(
     id = id,
     chatId = chatId,
     role = runCatching { MessageRole.valueOf(role) }.getOrDefault(MessageRole.USER),
@@ -677,6 +680,7 @@ private fun BackupMessageDto.toEntity(restoredAttachments: List<com.adam.xai_cli
     reasoningContent = reasoningContent,
     responseId = responseId,
     tokenCount = tokenCount,
+    usage = usage,
     parentMessageId = parentMessageId,
     activeChildMessageId = activeChildMessageId,
     createdAt = createdAt

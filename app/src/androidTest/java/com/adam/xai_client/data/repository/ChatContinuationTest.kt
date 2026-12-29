@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.adam.xai_client.data.local.database.AppDatabase
 import com.adam.xai_client.domain.model.MessageRole
+import com.adam.xai_client.domain.model.MessageUsage
 import com.adam.xai_client.domain.usecase.withPendingReply
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -18,6 +19,31 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ChatContinuationTest {
+    @Test
+    fun eachAnswerKeepsItsOwnUsageUntilEdited() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val repository = ChatRepository(database)
+            val chat = repository.createChat("Test", "grok-4.7", 1, now = 100)
+            val user = repository.addMessage(chat, MessageRole.USER, "Question")
+            val usage = MessageUsage(20, 10, 30, 5, 0, 0, 0L, null)
+            val first = repository.addMessage(chat, MessageRole.ASSISTANT, "", parentMessageId = user)
+            repository.completeAssistantMessage(chat, first, "A", null, null, 2, 100, usage)
+            val second = repository.addMessage(chat, MessageRole.ASSISTANT, "", parentMessageId = user)
+            val next = usage.copy(costInUsdTicks = 20000L)
+            repository.completeAssistantMessage(chat, second, "B", null, null, 2, 100, next)
+            assertEquals(next, repository.getMessages(chat).last().usage)
+            repository.switchToSiblingVersion(second, -1)
+            assertEquals(usage, repository.getMessages(chat).last().usage)
+            repository.updateMessageText(first, "Edited", null, 3)
+            assertNull(repository.getMessages(chat).last().usage)
+            assertEquals(2L, database.chatDao().getChat(chat)?.accumulatedCostMicros)
+        } finally {
+            database.close()
+        }
+    }
+
     @Test
     fun deletingHistoryReparentsChildrenAndInvalidatesLateResponseIds() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
