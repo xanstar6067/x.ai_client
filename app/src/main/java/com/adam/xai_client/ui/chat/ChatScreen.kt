@@ -38,11 +38,21 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -219,7 +229,7 @@ fun ChatScreen(
                         onClick = hapticModelSettingsOpen,
                         enabled = state.selectedModelId != null
                     ) {
-                        Icon(Icons.Filled.Settings, contentDescription = "Настройки модели")
+                        Icon(Icons.Filled.Tune, contentDescription = "Настройки модели")
                     }
                 }
             )
@@ -322,7 +332,6 @@ fun ChatScreen(
             }
             ChatInput(
                 inputText = state.inputText,
-                inputTokenCount = state.inputTokenCount,
                 attachments = state.pendingAttachments,
                 supportsImageAttachments = state.supportsImageAttachments,
                 supportsDocumentAttachments = state.supportsDocumentAttachments,
@@ -576,33 +585,101 @@ private fun ChatSelectors(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        DropdownSelector(
-            label = if (models.isEmpty()) "Нет включенных моделей" else "Модель",
+        ChatPicker(
+            title = "Модель",
+            icon = Icons.Outlined.Layers,
+            label = selectedModelLabel ?: selectedModel?.name
+                ?.replaceFirst(Regex("^grok-"), "Grok ")
+                ?.replace("-non-reasoning", " NR")
+                ?.replace("-reasoning", " R")
+                ?: if (models.isEmpty()) "Нет моделей" else "Модель",
             options = models,
-            selectedOption = selectedModel,
-            optionLabel = { it.name },
-            onOptionSelected = { onModelSelected(it.id) },
-            modifier = Modifier.weight(1f),
-            selectedLabel = selectedModelLabel
+            selected = selectedModel,
+            name = { it.name },
+            onSelect = { onModelSelected(it.id) },
+            modifier = Modifier.weight(0.44f),
+            highlighted = true
         )
-        DropdownSelector(
-            label = if (roles.isEmpty()) "Нет ролей" else "Роль",
+        ChatPicker(
+            title = "Роль",
+            icon = Icons.Outlined.Person,
+            label = selectedRole?.name ?: if (roles.isEmpty()) "Нет ролей" else "Роль",
             options = roles,
-            selectedOption = selectedRole,
-            optionLabel = { it.name },
-            onOptionSelected = { onRoleSelected(it.id) },
-            modifier = Modifier.weight(1f)
+            selected = selectedRole,
+            name = { it.name },
+            onSelect = { onRoleSelected(it.id) },
+            modifier = Modifier.weight(0.56f)
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun <T> ChatPicker(
+    title: String,
+    icon: ImageVector,
+    label: String,
+    options: List<T>,
+    selected: T?,
+    name: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier,
+    highlighted: Boolean = false
+) {
+    var open by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier,
+        onClick = rememberHapticClick(UiHapticSignal.Selection) { open = true },
+        enabled = options.isNotEmpty(),
+        shape = CircleShape,
+        color = if (highlighted) colors.primaryContainer else colors.surfaceContainerHigh,
+        contentColor = if (highlighted) colors.onPrimaryContainer else colors.onSurfaceVariant
+    ) {
+        Row(
+            modifier = Modifier.heightIn(min = 36.dp).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+        ) {
+            Icon(icon, contentDescription = title, modifier = Modifier.size(16.dp))
+            Text(
+                text = label,
+                modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp))
+        }
+    }
+    if (open) {
+        ModalBottomSheet(onDismissRequest = { open = false }) {
+            Text(title, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleMedium)
+            LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+                items(options) { option ->
+                    val active = option == selected
+                    DropdownMenuItem(
+                        text = { Text(name(option), color = if (active) colors.primary else colors.onSurface) },
+                        trailingIcon = if (active) {
+                            { Icon(Icons.Filled.Check, contentDescription = "Выбрано", tint = colors.primary) }
+                        } else null,
+                        onClick = rememberHapticClick(UiHapticSignal.Selection) {
+                            open = false
+                            onSelect(option)
+                        }
+                    )
+                }
+            }
+        }
     }
 }
 
 @Composable
 private fun ChatInput(
     inputText: String,
-    inputTokenCount: Int,
     attachments: List<MessageAttachment>,
     supportsImageAttachments: Boolean,
     supportsDocumentAttachments: Boolean,
@@ -633,7 +710,7 @@ private fun ChatInput(
             .fillMaxWidth()
             .imePadding()
             .navigationBarsPadding()
-            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 4.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
         if (attachments.isNotEmpty()) {
             AttachmentChips(
@@ -644,56 +721,66 @@ private fun ChatInput(
                     .padding(bottom = 6.dp)
             )
         }
-        Row(verticalAlignment = Alignment.Bottom) {
-            OutlinedTextField(
-                value = inputText,
-                onValueChange = onInputChange,
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
                 modifier = Modifier.weight(1f),
-                label = { Text("Сообщение") },
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Sentences,
-                    imeAction = ImeAction.Default
-                ),
-                minLines = 1,
-                maxLines = 6,
-                leadingIcon = {
-                    AttachmentMenuButton(
-                        enabled = !isSending && (supportsImageAttachments || supportsDocumentAttachments),
-                        supportsImageAttachments = supportsImageAttachments,
-                        supportsDocumentAttachments = supportsDocumentAttachments,
-                        onPickAttachment = onPickAttachment
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(25.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            ) {
+                Row(
+                    modifier = Modifier.heightIn(min = 50.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box {
+                        AttachmentMenuButton(
+                            enabled = !isSending && (supportsImageAttachments || supportsDocumentAttachments),
+                            supportsImageAttachments = supportsImageAttachments,
+                            supportsDocumentAttachments = supportsDocumentAttachments,
+                            onPickAttachment = onPickAttachment
+                        )
+                    }
+                    val style = MaterialTheme.typography.bodyLarge
+                    BasicTextField(
+                        value = inputText,
+                        onValueChange = onInputChange,
+                        modifier = Modifier.weight(1f).padding(vertical = 12.dp),
+                        textStyle = style.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Default
+                        ),
+                        maxLines = 6,
+                        decorationBox = { field ->
+                            Box {
+                                if (inputText.isEmpty()) Text("Сообщение", style = style)
+                                field()
+                            }
+                        }
                     )
-                },
-                trailingIcon = {
-                    IconButton(
-                        onClick = toggleWebSearch,
-                        enabled = !isSending
-                    ) {
+                    IconButton(onClick = toggleWebSearch, enabled = !isSending) {
                         Icon(
                             Icons.Filled.Public,
-                            contentDescription = if (webSearchEnabled) {
-                                "РћС‚РєР»СЋС‡РёС‚СЊ РІРµР±-РїРѕРёСЃРє"
-                            } else {
-                                "Р’РєР»СЋС‡РёС‚СЊ РІРµР±-РїРѕРёСЃРє"
-                            },
-                            tint = if (webSearchEnabled) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                            contentDescription = if (webSearchEnabled) "Отключить веб-поиск" else "Включить веб-поиск",
+                            tint = if (webSearchEnabled) MaterialTheme.colorScheme.primary
+                                else androidx.compose.material3.LocalContentColor.current
                         )
                     }
                 }
-            )
-            IconButton(
-                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
+            }
+            FilledIconButton(
+                modifier = Modifier.size(50.dp),
                 onClick = hapticSendOrStop,
                 enabled = isSending || inputText.isNotBlank() || attachments.isNotEmpty()
             ) {
                 if (isSending) {
-                    Icon(Icons.Filled.Stop, contentDescription = "РћСЃС‚Р°РЅРѕРІРёС‚СЊ")
+                    Icon(Icons.Filled.Stop, contentDescription = "Остановить")
                 } else {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "РћС‚РїСЂР°РІРёС‚СЊ")
+                    Icon(Icons.Filled.ArrowUpward, contentDescription = "Отправить")
                 }
             }
         }
@@ -796,84 +883,6 @@ private fun MessageAttachmentKind.openDocumentMimeTypes(): Array<String> {
             "application/octet-stream"
         )
         MessageAttachmentKind.VIDEO -> arrayOf("video/*")
-    }
-}
-
-@Composable
-private fun ChatInput(
-    inputText: String,
-    inputTokenCount: Int,
-    webSearchEnabled: Boolean,
-    isSending: Boolean,
-    onInputChange: (String) -> Unit,
-    onWebSearchEnabledChange: (Boolean) -> Unit,
-    onSend: () -> Unit,
-    onStopSending: () -> Unit
-) {
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val toggleWebSearch = rememberHapticClick(UiHapticSignal.Toggle) {
-        onWebSearchEnabledChange(!webSearchEnabled)
-    }
-    val sendAndHideKeyboard = {
-        keyboardController?.hide()
-        onSend()
-    }
-    val hapticSendOrStop = rememberHapticClick(
-        if (isSending) UiHapticSignal.Destructive else UiHapticSignal.Confirm,
-        if (isSending) onStopSending else sendAndHideKeyboard
-    )
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .imePadding()
-            .navigationBarsPadding()
-            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.Bottom
-    ) {
-        OutlinedTextField(
-            value = inputText,
-            onValueChange = onInputChange,
-            modifier = Modifier.weight(1f),
-            label = { Text("Сообщение") },
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.Sentences,
-                imeAction = ImeAction.Default
-            ),
-            minLines = 1,
-            maxLines = 6,
-            trailingIcon = {
-                IconButton(
-                    onClick = toggleWebSearch,
-                    enabled = !isSending
-                ) {
-                    Icon(
-                        Icons.Filled.Public,
-                        contentDescription = if (webSearchEnabled) {
-                            "Отключить веб-поиск"
-                        } else {
-                            "Включить веб-поиск"
-                        },
-                        tint = if (webSearchEnabled) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
-            }
-        )
-        IconButton(
-            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
-            onClick = hapticSendOrStop,
-            enabled = isSending || inputText.isNotBlank()
-        ) {
-            if (isSending) {
-                Icon(Icons.Filled.Stop, contentDescription = "Остановить")
-            } else {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Отправить")
-            }
-        }
     }
 }
 
