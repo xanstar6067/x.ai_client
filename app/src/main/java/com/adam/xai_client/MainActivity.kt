@@ -33,7 +33,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    XaiChatNavHost(container = appContainer)
+                    XaiChatNavHost(container = appContainer, onExit = ::finish)
                 }
             }
         }

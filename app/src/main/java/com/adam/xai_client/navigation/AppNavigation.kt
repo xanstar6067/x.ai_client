@@ -1,5 +1,8 @@
 package com.adam.xai_client.navigation
 
+import android.os.SystemClock
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
@@ -13,10 +16,13 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.adam.xai_client.ui.haptics.rememberHapticClick
 import com.adam.xai_client.ui.settings.SettingsMenu
@@ -50,12 +56,27 @@ import com.adam.xai_client.ui.settings.SettingsViewModel
 import com.adam.xai_client.ui.videos.VideoGenerationScreen
 import com.adam.xai_client.ui.videos.VideoGenerationViewModel
 
+private const val EXIT_CONFIRMATION_WINDOW_MS = 2_000L
+
 @Composable
-fun XaiChatNavHost(container: AppContainer) {
+fun XaiChatNavHost(container: AppContainer, onExit: () -> Unit) {
     val navController = rememberNavController()
     val entry by navController.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     var videoSelected by rememberSaveable { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    var exitDeadline by remember(route) { mutableLongStateOf(0L) }
+    BackHandler(enabled = route == Screen.ChatList.route) {
+        val now = SystemClock.elapsedRealtime()
+        if (now < exitDeadline) {
+            exitDeadline = 0L
+            onExit()
+        } else {
+            exitDeadline = now + EXIT_CONFIRMATION_WINDOW_MS
+            Toast.makeText(context, "Нажмите «Назад» ещё раз, чтобы выйти", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     fun showChats() {
         navController.popBackStack(Screen.ChatList.route, inclusive = false, saveState = true)
