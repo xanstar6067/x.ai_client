@@ -15,11 +15,11 @@ import com.adam.xai_client.domain.model.ImageChat
 import com.adam.xai_client.domain.model.ImageChatMessage
 import com.adam.xai_client.domain.model.ImageGenerationOptions
 import com.adam.xai_client.domain.model.ImageQuality
-import com.adam.xai_client.domain.model.MessageAttachment
 import com.adam.xai_client.domain.model.MessageAttachmentKind
 import com.adam.xai_client.domain.model.MessageRole
 import com.adam.xai_client.domain.model.ModelLimits
 import com.adam.xai_client.domain.model.XaiModelLimits
+import com.adam.xai_client.domain.model.imageEditSourceLimit
 import com.adam.xai_client.domain.usecase.GenerateChatTitleUseCase
 import com.adam.xai_client.ui.components.toUserMessage
 import kotlinx.coroutines.CancellationException
@@ -40,7 +40,7 @@ import kotlinx.coroutines.withTimeout
 data class ImageGenerationUiState(
     val prompt: String = "",
     val sourceImageUrl: String = "",
-    val sourceImageAttachment: MessageAttachment? = null,
+    val sourceImageUris: List<Uri> = emptyList(),
     val aspectRatio: String = "auto",
     val resolution: String = "1k",
     val quality: ImageQuality = ImageQuality.AUTO,
@@ -59,7 +59,15 @@ data class ImageGenerationUiState(
     val isSavingMessageId: Long? = null,
     val error: String? = null,
     val message: String? = null
-)
+) {
+    val sourceImageLimit: Int get() = selectedModelId.imageEditSourceLimit()
+    val sourceImageCount: Int
+        get() = sourceImageUris.size + when {
+            editingMessageId != null -> 1
+            sourceImageUrl.isNotBlank() -> 1
+            else -> 0
+        }
+}
 
 class ImageGenerationViewModel(
     private val attachmentStorage: ChatAttachmentStorage,
@@ -117,27 +125,35 @@ class ImageGenerationViewModel(
     }
 
     fun onSourceImageUrlChange(value: String) {
-        _uiState.update { it.copy(sourceImageUrl = value, sourceImageAttachment = null, error = null, message = null) }
-    }
-
-    fun onSourceImageFileSelected(uri: Uri) {
-        viewModelScope.launch {
-            runCatching {
-                val attachment = attachmentStorage.copyAttachment(uri, MessageAttachmentKind.IMAGE)
-                attachment
-            }.onSuccess { attachment ->
-                _uiState.update {
-                    it.copy(
-                        sourceImageUrl = attachment.displayName,
-                        sourceImageAttachment = attachment,
-                        error = null,
-                        message = "Изображение прикреплено как исходное."
-                    )
-                }
-            }.onFailure { throwable ->
-                _uiState.update { it.copy(error = throwable.toUserMessage()) }
+        _uiState.update {
+            if (it.editingMessageId == null && it.sourceImageUris.isEmpty()) {
+                it.copy(sourceImageUrl = value, error = null, message = null)
+            } else {
+                it
             }
         }
+    }
+
+    fun onSourceImageFilesSelected(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        _uiState.update { state ->
+            if (state.isGenerating) return@update state
+            val selected = if (state.sourceImageLimit == 1 && state.sourceImageUris.size <= 1) {
+                uris.distinct()
+            } else {
+                (state.sourceImageUris + uris).distinct()
+            }
+            val available = state.sourceImageLimit - if (state.editingMessageId == null) 0 else 1
+            if (selected.size > available) {
+                state.copy(error = "Выберите до ${state.sourceImageLimit} исходных изображений.")
+            } else {
+                state.copy(sourceImageUris = selected, sourceImageUrl = "", error = null, message = null)
+            }
+        }
+    }
+
+    fun removeSourceImage(uri: Uri) {
+        _uiState.update { it.copy(sourceImageUris = it.sourceImageUris - uri, error = null, message = null) }
     }
 
     fun onAspectRatioChange(value: String) {
@@ -184,7 +200,7 @@ class ImageGenerationViewModel(
                 selectedModelLimits = limitsForModelId(chatModelId ?: it.selectedModelId, it.imageModels),
                 editingMessageId = null,
                 sourceImageUrl = "",
-                sourceImageAttachment = null,
+                sourceImageUris = emptyList(),
                 error = null,
                 message = null
             )
@@ -199,7 +215,7 @@ class ImageGenerationViewModel(
                 messages = emptyList(),
                 prompt = "",
                 sourceImageUrl = "",
-                sourceImageAttachment = null,
+                sourceImageUris = emptyList(),
                 editingMessageId = null,
                 error = null,
                 message = null
@@ -215,7 +231,7 @@ class ImageGenerationViewModel(
                 messages = emptyList(),
                 prompt = "",
                 sourceImageUrl = "",
-                sourceImageAttachment = null,
+                sourceImageUris = emptyList(),
                 editingMessageId = null,
                 isImageSettingsOpen = false,
                 error = null,
@@ -236,7 +252,7 @@ class ImageGenerationViewModel(
                                 messages = emptyList(),
                                 editingMessageId = null,
                                 sourceImageUrl = "",
-                                sourceImageAttachment = null,
+                                sourceImageUris = emptyList(),
                                 error = null,
                                 message = null
                             )
@@ -266,7 +282,7 @@ class ImageGenerationViewModel(
             runCatching {
                 imageRepository.deleteMessage(messageId)
                 if (_uiState.value.editingMessageId == messageId) {
-                    _uiState.update { it.copy(editingMessageId = null, sourceImageUrl = "", sourceImageAttachment = null) }
+                    _uiState.update { it.copy(editingMessageId = null, sourceImageUrl = "", sourceImageUris = emptyList()) }
                 }
             }.onFailure { throwable ->
                 _uiState.update { it.copy(error = throwable.toUserMessage()) }
@@ -290,7 +306,7 @@ class ImageGenerationViewModel(
             it.copy(
                 editingMessageId = messageId,
                 sourceImageUrl = "",
-                sourceImageAttachment = null,
+                sourceImageUris = emptyList(),
                 error = null,
                 message = "Следующий запрос будет редактировать выбранную картинку."
             )
@@ -299,6 +315,26 @@ class ImageGenerationViewModel(
 
     fun clearEditSource() {
         _uiState.update { it.copy(editingMessageId = null, message = null, error = null) }
+    }
+
+    private suspend fun readSourceImages(state: ImageGenerationUiState): List<String> = withContext(Dispatchers.IO) {
+        buildList {
+            val sourceMessageId = state.editingMessageId
+            if (sourceMessageId != null) {
+                val image = state.messages.firstOrNull { it.id == sourceMessageId }?.generatedImage
+                    ?: error("Не удалось прочитать изображение из чата.")
+                add(imageRepository.imageAsDataUrl(image))
+            }
+            state.sourceImageUris.forEach { uri ->
+                val attachment = attachmentStorage.copyAttachment(uri, MessageAttachmentKind.IMAGE)
+                try {
+                    add(attachmentStorage.toDataUrl(attachment) ?: error("Не удалось прочитать ${attachment.displayName}."))
+                } finally {
+                    attachmentStorage.deleteAttachment(attachment)
+                }
+            }
+            state.sourceImageUrl.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+        }
     }
 
     fun generate() {
@@ -317,6 +353,10 @@ class ImageGenerationViewModel(
                 }
                 return@launch
             }
+            if (state.sourceImageCount > state.sourceImageLimit) {
+                _uiState.update { it.copy(error = "Выберите до ${state.sourceImageLimit} исходных изображений.") }
+                return@launch
+            }
 
             _uiState.update {
                 it.copy(isGenerating = true, savedUri = null, error = null, message = null)
@@ -324,21 +364,13 @@ class ImageGenerationViewModel(
 
             runCatching {
                 withTimeout(GENERATION_TIMEOUT_MS) {
+                    val sourceImageUrls = readSourceImages(state)
                     val isFirstUserMessage = state.selectedChatId == null
                     val chatId = state.selectedChatId ?: imageRepository.createChat(
                         title = prompt.toImageChatTitle(),
                         selectedModelId = modelId
                     )
                     val parentMessageId = imageRepository.getVisibleTailMessageId(chatId)
-                    val sourceDataUrl = state.editingMessageId?.let { messageId ->
-                        state.messages.firstOrNull { it.id == messageId }?.generatedImage
-                            ?.let { imageRepository.imageAsDataUrl(it) }
-                    }
-                    val attachedSourceImageUrl = state.sourceImageAttachment?.let { attachment ->
-                        withContext(Dispatchers.IO) {
-                            attachmentStorage.toDataUrl(attachment)
-                        } ?: throw IllegalStateException("Не удалось прочитать изображение.")
-                    }
                     val userMessageId = imageRepository.addUserMessage(
                         chatId = chatId,
                         content = prompt,
@@ -351,9 +383,7 @@ class ImageGenerationViewModel(
                             aspectRatio = state.aspectRatio.takeUnless { it == "auto" },
                             resolution = state.resolution,
                             quality = state.quality,
-                            sourceImageUrl = sourceDataUrl
-                                ?: attachedSourceImageUrl
-                                ?: state.sourceImageUrl.trim().ifBlank { null }
+                            sourceImageUrls = sourceImageUrls
                         )
                     )
                     imageRepository.addAssistantImageMessage(
@@ -382,7 +412,7 @@ class ImageGenerationViewModel(
                         isNewChatMode = false,
                         prompt = "",
                         sourceImageUrl = "",
-                        sourceImageAttachment = null,
+                        sourceImageUris = emptyList(),
                         editingMessageId = null,
                         isGenerating = false,
                         message = null,
@@ -453,7 +483,7 @@ class ImageGenerationViewModel(
                         aspectRatio = state.aspectRatio.takeUnless { it == "auto" },
                         resolution = state.resolution,
                         quality = state.quality,
-                        sourceImageUrl = sourceDataUrl
+                        sourceImageUrls = listOfNotNull(sourceDataUrl)
                     )
                 )
                 imageRepository.addAssistantImageMessage(

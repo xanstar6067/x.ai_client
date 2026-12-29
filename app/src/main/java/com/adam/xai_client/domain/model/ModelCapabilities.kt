@@ -39,6 +39,8 @@ fun String?.reasoningEffortOptions(): List<ReasoningEffort> = when {
 
 fun String?.supportsImageQuality(): Boolean = equals(IMAGE_2_MODEL, ignoreCase = true)
 
+fun String?.imageEditSourceLimit(): Int = if (equals(IMAGE_2_MODEL, ignoreCase = true)) 5 else 1
+
 fun String?.isVideo15Model(): Boolean = isModelFamily(VIDEO_15_MODEL)
 
 fun String?.isVideo15LiteModel(): Boolean = isModelFamily("$VIDEO_15_MODEL-lite")

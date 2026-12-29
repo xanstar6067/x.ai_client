@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -22,7 +23,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -63,6 +66,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -94,6 +98,8 @@ import com.adam.xai_client.ui.components.SafeSnackbarHost
 import com.adam.xai_client.ui.components.TransientSnackbar
 import com.adam.xai_client.ui.haptics.UiHapticSignal
 import com.adam.xai_client.ui.haptics.rememberHapticClick
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
@@ -103,7 +109,8 @@ fun ImageGenerationScreen(
     state: ImageGenerationUiState,
     onPromptChange: (String) -> Unit,
     onSourceImageUrlChange: (String) -> Unit,
-    onSourceImageFileSelected: (Uri) -> Unit,
+    onSourceImageFilesSelected: (List<Uri>) -> Unit,
+    onRemoveSourceImage: (Uri) -> Unit,
     onAspectRatioChange: (String) -> Unit,
     onResolutionChange: (String) -> Unit,
     onQualityChange: (ImageQuality) -> Unit,
@@ -154,8 +161,12 @@ fun ImageGenerationScreen(
     val sourceImagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        uri?.let(onSourceImageFileSelected)
+        uri?.let { onSourceImageFilesSelected(listOf(it)) }
     }
+    val multiSourceImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+        onResult = onSourceImageFilesSelected
+    )
 
     TransientSnackbar(
         message = state.error ?: state.message,
@@ -221,7 +232,12 @@ fun ImageGenerationScreen(
                 padding = padding,
                 onPromptChange = onPromptChange,
                 onSourceImageUrlChange = onSourceImageUrlChange,
-                onPickSourceImage = { sourceImagePicker.launch(arrayOf("image/jpeg", "image/png")) },
+                onPickSourceImage = {
+                    val types = arrayOf("image/jpeg", "image/png")
+                    if (state.sourceImageLimit > 1) multiSourceImagePicker.launch(types)
+                    else sourceImagePicker.launch(types)
+                },
+                onRemoveSourceImage = onRemoveSourceImage,
                 onModelSelected = onModelSelected,
                 onImageSettingsOpenChange = onImageSettingsOpenChange,
                 onEditFromMessage = onEditFromMessage,
@@ -424,6 +440,7 @@ private fun ImageChatContent(
     onPromptChange: (String) -> Unit,
     onSourceImageUrlChange: (String) -> Unit,
     onPickSourceImage: () -> Unit,
+    onRemoveSourceImage: (Uri) -> Unit,
     onModelSelected: (String) -> Unit,
     onImageSettingsOpenChange: (Boolean) -> Unit,
     onEditFromMessage: (Long) -> Unit,
@@ -499,6 +516,7 @@ private fun ImageChatContent(
             onPromptChange = onPromptChange,
             onSourceImageUrlChange = onSourceImageUrlChange,
             onPickSourceImage = onPickSourceImage,
+            onRemoveSourceImage = onRemoveSourceImage,
             onClearEditSource = onClearEditSource,
             onGenerate = onGenerate,
             onStopGeneration = onStopGeneration
@@ -585,11 +603,34 @@ private fun ImageSettingsDialog(
 }
 
 @Composable
+private fun SourceImageChip(uri: Uri, enabled: Boolean, onRemove: () -> Unit) {
+    val resolver = LocalContext.current.contentResolver
+    val name by produceState("Фото", uri, resolver) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+            }.getOrNull() ?: "Фото"
+        }
+    }
+    AssistChip(
+        onClick = rememberHapticClick(UiHapticSignal.Destructive, onRemove),
+        enabled = enabled,
+        label = {
+            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
+        },
+        trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Убрать $name") }
+    )
+}
+
+@Composable
 private fun ImagePromptBar(
     state: ImageGenerationUiState,
     onPromptChange: (String) -> Unit,
     onSourceImageUrlChange: (String) -> Unit,
     onPickSourceImage: () -> Unit,
+    onRemoveSourceImage: (Uri) -> Unit,
     onClearEditSource: () -> Unit,
     onGenerate: () -> Unit,
     onStopGeneration: () -> Unit
@@ -622,26 +663,51 @@ private fun ImagePromptBar(
                 }
             )
         }
-        OutlinedTextField(
-            value = state.sourceImageUrl,
-            onValueChange = onSourceImageUrlChange,
-            enabled = state.editingMessageId == null,
-            label = { Text("URL исходной картинки") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.None,
-                imeAction = ImeAction.Next
-            ),
-            trailingIcon = {
-                IconButton(
-                    onClick = onPickSourceImage,
-                    enabled = state.editingMessageId == null && !state.isGenerating
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            if (state.editingMessageId == null && state.sourceImageUris.isEmpty()) {
+                OutlinedTextField(
+                    value = state.sourceImageUrl,
+                    onValueChange = onSourceImageUrlChange,
+                    enabled = !state.isGenerating,
+                    label = { Text("URL исходной картинки") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        imeAction = ImeAction.Next
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Прикрепить изображение")
+                    items(state.sourceImageUris, key = { it.toString() }) { uri ->
+                        SourceImageChip(uri, enabled = !state.isGenerating, onRemove = { onRemoveSourceImage(uri) })
+                    }
                 }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
+            }
+            IconButton(
+                onClick = onPickSourceImage,
+                enabled = !state.isGenerating && when {
+                    state.sourceImageLimit == 1 -> state.editingMessageId == null && state.sourceImageUris.size <= 1
+                    else -> state.sourceImageUris.isEmpty() || state.sourceImageCount < state.sourceImageLimit
+                }
+            ) {
+                Icon(
+                    Icons.Filled.Add,
+                    contentDescription = if (state.sourceImageLimit > 1) "Выбрать до пяти фотографий"
+                    else "Прикрепить изображение"
+                )
+            }
+        }
+        if (state.sourceImageCount > state.sourceImageLimit) {
+            Text(
+                text = "Для этой модели оставьте одно исходное изображение.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -662,7 +728,8 @@ private fun ImagePromptBar(
             IconButton(
                 onClick = hapticGenerateOrStop,
                 enabled = state.isGenerating ||
-                    (state.prompt.isNotBlank() && state.selectedModelId != null),
+                    (state.prompt.isNotBlank() && state.selectedModelId != null &&
+                        state.sourceImageCount <= state.sourceImageLimit),
                 modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
             ) {
                 if (state.isGenerating) {

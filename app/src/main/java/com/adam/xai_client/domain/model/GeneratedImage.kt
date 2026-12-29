@@ -26,7 +26,7 @@ data class ImageGenerationOptions(
     val prompt: String,
     val aspectRatio: String? = null,
     val resolution: String? = null,
-    val sourceImageUrl: String? = null,
+    val sourceImageUrls: List<String> = emptyList(),
     val quality: ImageQuality = ImageQuality.AUTO
 )
 

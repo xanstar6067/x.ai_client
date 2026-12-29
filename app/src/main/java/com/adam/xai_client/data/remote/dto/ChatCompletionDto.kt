@@ -4,6 +4,8 @@ import com.adam.xai_client.domain.model.ChatModelSettings
 import com.adam.xai_client.data.remote.api.TokenUsage
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerialName
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -457,6 +459,8 @@ data class ImageEditRequestDto(
 
 @Serializable
 data class ImageReferenceDto(
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault
     val type: String = "image_url",
     val url: String
 )

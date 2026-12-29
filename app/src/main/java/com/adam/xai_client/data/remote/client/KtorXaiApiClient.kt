@@ -35,6 +35,7 @@ import com.adam.xai_client.domain.model.ChatModelSettings
 import com.adam.xai_client.domain.model.GeneratedImage
 import com.adam.xai_client.domain.model.ImageGenerationOptions
 import com.adam.xai_client.domain.model.supportsImageQuality
+import com.adam.xai_client.domain.model.imageEditSourceLimit
 import com.adam.xai_client.domain.model.VideoGenerationOptions
 import com.adam.xai_client.domain.model.VideoGenerationProgress
 import io.ktor.client.HttpClient
@@ -260,13 +261,17 @@ class KtorXaiApiClient(
         baseUrl: String,
         options: ImageGenerationOptions
     ): GeneratedImage {
-        val sourceImageUrl = options.sourceImageUrl?.trim().orEmpty()
+        val sourceImages = options.sourceImageUrls.map { ImageReferenceDto(url = it.trim()) }
+        require(sourceImages.size <= options.modelId.imageEditSourceLimit()) {
+            "Слишком много исходных изображений для выбранной модели."
+        }
+        require(sourceImages.none { it.url.isBlank() }) { "Укажите адрес исходного изображения." }
         val quality = options.quality.apiValue.takeIf { options.modelId.supportsImageQuality() }
-        val path = if (sourceImageUrl.isBlank()) "/images/generations" else "/images/edits"
+        val path = if (sourceImages.isEmpty()) "/images/generations" else "/images/edits"
         val response = httpClient.post(endpoint(baseUrl, path)) {
             bearerAuth(apiKey)
             contentType(ContentType.Application.Json)
-            if (sourceImageUrl.isBlank()) {
+            if (sourceImages.isEmpty()) {
                 setBody(
                     ImageGenerationRequestDto(
                         model = options.modelId,
@@ -282,7 +287,8 @@ class KtorXaiApiClient(
                     ImageEditRequestDto(
                         model = options.modelId,
                         prompt = options.prompt,
-                        image = ImageReferenceDto(url = sourceImageUrl),
+                        image = sourceImages.singleOrNull(),
+                        images = sourceImages.takeIf { it.size > 1 },
                         aspectRatio = options.aspectRatio,
                         resolution = options.resolution,
                         quality = quality

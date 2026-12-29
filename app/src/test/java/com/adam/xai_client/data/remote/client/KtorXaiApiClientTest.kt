@@ -8,6 +8,7 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
@@ -39,7 +40,7 @@ class KtorXaiApiClientTest {
             api.generateImage("test", "https://example.test/v1", options)
             api.generateImage(
                 "test", "https://example.test/v1",
-                options.copy(sourceImageUrl = "https://example.test/input.png", quality = ImageQuality.LOW)
+                options.copy(sourceImageUrls = listOf("https://example.test/input.png"), quality = ImageQuality.LOW)
             )
             api.generateImage("test", "https://example.test/v1", options.copy(modelId = "grok-imagine-image"))
         }
@@ -48,14 +49,65 @@ class KtorXaiApiClientTest {
             listOf("/v1/images/generations", "/v1/images/edits", "/v1/images/generations"),
             requests.map { it.url.encodedPath }
         )
-        val qualities = requests.map { request ->
+        val bodies = requests.map { request ->
             val buffer = Buffer()
             checkNotNull(request.body).writeTo(buffer)
-            Json.parseToJsonElement(buffer.readUtf8()).jsonObject["quality"]?.jsonPrimitive?.content
+            Json.parseToJsonElement(buffer.readUtf8()).jsonObject
         }
+        val qualities = bodies.map { it["quality"]?.jsonPrimitive?.content }
         assertEquals("medium", qualities[0])
         assertEquals("low", qualities[1])
         assertNull(qualities[2])
+        val singleEdit = bodies[1]
+        assertEquals(
+            "https://example.test/input.png",
+            singleEdit.getValue("image").jsonObject.getValue("url").jsonPrimitive.content
+        )
+        assertNull(singleEdit["images"])
+    }
+
+    @Test
+    fun `Image 2 sends five ordered source photos in one edit request`() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val sourceImages = listOf(
+            "data:image/jpeg;base64,AA==",
+            "data:image/png;base64,AQ==",
+            "data:image/jpeg;base64,Ag==",
+            "data:image/png;base64,Aw==",
+            "data:image/jpeg;base64,BA=="
+        )
+        mockClient { request ->
+            requests.add(request)
+            200 to """{"data":[{"b64_json":"AA=="}]}"""
+        }.use { client ->
+            val api = KtorXaiApiClient(client)
+            val options = ImageGenerationOptions(
+                modelId = "grok-imagine-image-2.0",
+                prompt = "Combine the sources",
+                aspectRatio = "3:2",
+                quality = ImageQuality.MEDIUM,
+                sourceImageUrls = sourceImages
+            )
+            api.generateImage("test", "https://example.test/v1", options)
+            assertTrue(runCatching {
+                api.generateImage("test", "https://example.test/v1", options.copy(sourceImageUrls = sourceImages + "extra"))
+            }.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(runCatching {
+                api.generateImage("test", "https://example.test/v1", options.copy(modelId = "grok-imagine-image"))
+            }.exceptionOrNull() is IllegalArgumentException)
+        }
+        assertEquals(1, requests.size)
+        val request = requests.single()
+        assertEquals("/v1/images/edits", request.url.encodedPath)
+        val buffer = Buffer()
+        checkNotNull(request.body).writeTo(buffer)
+        val body = Json.parseToJsonElement(buffer.readUtf8()).jsonObject
+        assertNull(body["image"])
+        val references = body.getValue("images").jsonArray.map { it.jsonObject }
+        assertEquals(sourceImages, references.map { it.getValue("url").jsonPrimitive.content })
+        assertTrue(references.all { it.getValue("type").jsonPrimitive.content == "image_url" })
+        assertEquals("3:2", body.getValue("aspect_ratio").jsonPrimitive.content)
+        assertEquals("medium", body.getValue("quality").jsonPrimitive.content)
     }
 
     @Test
