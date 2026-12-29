@@ -183,11 +183,11 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Кэширование API",
+                        text = "Ключ кэша диалога",
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(
-                        text = "Для текстовых Grok-чатов отправляется стабильный ключ диалога, чтобы xAI мог переиспользовать общий префикс сообщений.",
+                        text = "Grok автоматически кэширует совпадающее начало запросов. Отправка ключа диалога повышает шанс повторного использования кэша.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
