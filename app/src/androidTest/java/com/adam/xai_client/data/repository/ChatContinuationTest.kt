@@ -5,6 +5,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.adam.xai_client.data.local.database.AppDatabase
 import com.adam.xai_client.domain.model.MessageRole
+import com.adam.xai_client.domain.usecase.withPendingReply
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -13,6 +18,70 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ChatContinuationTest {
+    @Test
+    fun deletingHistoryReparentsChildrenAndInvalidatesLateResponseIds() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val repository = ChatRepository(database)
+            val chat = repository.createChat("Test", "grok-4.7", 1, now = 100)
+            val first = repository.addMessage(chat, MessageRole.USER, "First")
+            val removed = repository.addMessage(
+                chat, MessageRole.ASSISTANT, "Removed", parentMessageId = first, responseId = "removed"
+            )
+            val next = repository.addMessage(chat, MessageRole.USER, "Next", parentMessageId = removed)
+            val last = repository.addMessage(
+                chat, MessageRole.ASSISTANT, "Last", parentMessageId = next, responseId = "stale"
+            )
+            val other = repository.createChat("Other", "grok-4.7", 1)
+            repository.addMessage(other, MessageRole.ASSISTANT, "Other", responseId = "valid")
+
+            repository.deleteMessage(removed)
+            val history = repository.getMessages(chat)
+            assertEquals(listOf(first, next, last), history.map { it.id })
+            assertEquals(first, history[1].parentMessageId)
+            assertNull(history.last().responseId)
+            repository.completeAssistantMessage(chat, last, "Late", null, "late", 2, 100)
+            assertNull(repository.getMessages(chat).last().responseId)
+            assertEquals("valid", repository.getMessages(other).single().responseId)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun discardingPartialReplyRestoresPreviousVersionWithItsServerId() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val repository = ChatRepository(database)
+            val chat = repository.createChat("Test", "grok-4.7", 1)
+            val user = repository.addMessage(chat, MessageRole.USER, "Question")
+            val answer = repository.addMessage(
+                chat, MessageRole.ASSISTANT, "Answer", parentMessageId = user, responseId = "valid"
+            )
+            val started = CompletableDeferred<Long>()
+            val job = launch {
+                withPendingReply(
+                    create = { repository.addMessage(chat, MessageRole.ASSISTANT, "", parentMessageId = user) },
+                    discard = repository::discardPendingReply
+                ) { id ->
+                    repository.updateMessageContent(id, "Partial", null)
+                    started.complete(id)
+                    awaitCancellation()
+                }
+            }
+            val pending = started.await()
+            assertEquals(pending, repository.getVisibleTailMessageId(chat))
+            job.cancelAndJoin()
+            assertNull(database.messageDao().getMessage(pending))
+            assertEquals(answer, repository.getVisibleTailMessageId(chat))
+            assertEquals("valid", repository.getMessages(chat).last().responseId)
+        } finally {
+            database.close()
+        }
+    }
+
     @Test
     fun changesInvalidateExistingIdsAndIdsFromRequestsAlreadyInProgress() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

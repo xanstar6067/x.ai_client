@@ -20,7 +20,11 @@ import com.adam.xai_client.domain.model.MessageRole
 import com.adam.xai_client.domain.model.estimatedTokenUsageCostMicros
 import com.adam.xai_client.domain.model.withChatTokenPricing
 import com.adam.xai_client.domain.token.TokenCounter
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
@@ -28,6 +32,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
 import java.io.File
+import java.io.IOException
 import java.util.Base64
 import kotlin.time.Duration.Companion.days
 
@@ -52,7 +57,7 @@ class SendMessageUseCase(
         attachments: List<MessageAttachment> = emptyList()
     ): Long {
         val text = input.trim()
-        if (text.isBlank() && attachments.isEmpty()) {
+        if (text.isBlank() && attachments.isEmpty() && (addUserMessage || parentMessageId == null)) {
             throw UserFacingException("Нельзя отправить пустое сообщение.")
         }
 
@@ -60,6 +65,10 @@ class SendMessageUseCase(
         val settings = settingsRepository.currentApiSettings()
         if (settings.apiKey.isBlank()) {
             throw UserFacingException("API-ключ не задан.")
+        }
+
+        if (attachments.isNotEmpty()) {
+            withContext(Dispatchers.IO) { attachments.forEach { it.requireReadableFile() } }
         }
 
         val effectiveRole = selectedRoleId?.let { roleRepository.getRole(it) }
@@ -164,20 +173,22 @@ class SendMessageUseCase(
             previousResponseId = previousResponseId
         )
 
-        val assistantMessageId = chatRepository.addMessage(
-            chatId = targetChatId,
-            role = MessageRole.ASSISTANT,
-            content = "",
-            parentMessageId = userMessageId,
-            now = System.currentTimeMillis()
-        )
-
         val assistantReply = StringBuilder()
         val reasoningContent = StringBuilder()
         var assistantResponseId: String? = null
         var latestUsage: TokenUsage? = null
         var reportedCostTicks: Long? = null
-        try {
+        withPendingReply(
+            create = {
+                chatRepository.addMessage(
+                    chatId = targetChatId,
+                    role = MessageRole.ASSISTANT,
+                    content = "",
+                    parentMessageId = userMessageId
+                )
+            },
+            discard = chatRepository::discardPendingReply
+        ) { assistantMessageId ->
             val initialRequest = stream(requestMessages, responseContinuation?.previousResponseId)
             val response = if (continuedHistory != null) {
                 initialRequest.recoverMissingPreviousResponse {
@@ -221,41 +232,31 @@ class SendMessageUseCase(
                 )
                 chatRepository.updateTokenUsage(targetChatId, usage, costMicros)
             }
-        } catch (exception: CancellationException) {
-            chatRepository.deleteMessage(assistantMessageId)
-            chatRepository.touchChat(targetChatId)
-            throw exception
-        } catch (exception: Exception) {
-            chatRepository.deleteMessage(assistantMessageId)
-            chatRepository.touchChat(targetChatId)
-            throw MessageSendFailedException(
-                chatId = targetChatId,
-                message = exception.message ?: "Не удалось получить ответ модели.",
-                cause = exception
-            )
-        }
 
-        val finalReply = assistantReply.toString().trim()
-        val finalReasoning = reasoningContent.toString().trim()
-        if (finalReply.isBlank() && finalReasoning.isBlank()) {
-            chatRepository.deleteMessage(assistantMessageId)
-            chatRepository.touchChat(targetChatId)
-            throw MessageSendFailedException(
-                chatId = targetChatId,
-                message = "Модель вернула пустой ответ.",
-                cause = null
-            )
-        }
+            val finalReply = assistantReply.toString().trim()
+            val finalReasoning = reasoningContent.toString().trim()
+            if (finalReply.isBlank() && finalReasoning.isBlank()) {
+                throw MessageSendFailedException(
+                    chatId = targetChatId,
+                    message = "Модель вернула пустой ответ.",
+                    cause = null
+                )
+            }
 
-        chatRepository.completeAssistantMessage(
-            chatId = targetChatId,
-            messageId = assistantMessageId,
-            content = finalReply,
-            reasoningContent = finalReasoning.ifBlank { null },
-            responseId = assistantResponseId,
-            tokenCount = tokenCounter.countMessage(finalReply, finalReasoning),
-            expectedChatUpdatedAt = chatUpdatedAt
-        )
+            val tokenCount = tokenCounter.countMessage(finalReply, finalReasoning)
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable) {
+                chatRepository.completeAssistantMessage(
+                    chatId = targetChatId,
+                    messageId = assistantMessageId,
+                    content = finalReply,
+                    reasoningContent = finalReasoning.ifBlank { null },
+                    responseId = assistantResponseId,
+                    tokenCount = tokenCount,
+                    expectedChatUpdatedAt = chatUpdatedAt
+                )
+            }
+        }
         chatRepository.touchChat(targetChatId)
         if (isFirstUserMessage && text.isNotBlank()) {
             runCatching { generateChatTitleUseCase(text) }
@@ -314,37 +315,66 @@ class SendMessageUseCase(
         apiKey: String,
         baseUrl: String
     ): List<ApiMessageAttachment> {
-        return mapNotNull { attachment ->
+        return map { attachment ->
+            val bytes = attachment.readChatBytes()
             when (attachment.kind) {
                 MessageAttachmentKind.IMAGE -> ApiMessageAttachment(
                     kind = ApiMessageAttachmentKind.IMAGE,
-                    dataUrl = attachment.toDataUrl()
+                    dataUrl = "data:${attachment.mimeType};base64,${Base64.getEncoder().encodeToString(bytes)}"
                 )
                 MessageAttachmentKind.DOCUMENT -> {
-                    val file = File(attachment.filePath)
-                    if (!file.exists()) return@mapNotNull null
                     val uploaded = apiClient.uploadFile(
                         apiKey = apiKey,
                         baseUrl = baseUrl,
                         fileName = attachment.displayName,
                         mimeType = attachment.mimeType,
-                        bytes = file.readBytes()
+                        bytes = bytes
                     )
                     ApiMessageAttachment(
                         kind = ApiMessageAttachmentKind.DOCUMENT,
                         fileId = uploaded.id
                     )
                 }
-                MessageAttachmentKind.VIDEO -> null
+                MessageAttachmentKind.VIDEO -> throw UserFacingException("Видео в текстовом чате не поддерживается.")
             }
         }
     }
+}
 
-    private fun MessageAttachment.toDataUrl(): String? {
-        val file = File(filePath)
-        if (!file.exists()) return null
-        val base64 = Base64.getEncoder().encodeToString(file.readBytes())
-        return "data:$mimeType;base64,$base64"
+private fun MessageAttachment.unavailable() = UserFacingException(
+    "Не удалось прочитать вложение «$displayName». Прикрепите файл заново или удалите сообщение с ним."
+)
+
+private fun MessageAttachment.requireReadableFile(): File {
+    val file = File(filePath)
+    if (!file.isFile || !file.canRead() || file.length() == 0L) throw unavailable()
+    return file
+}
+
+internal suspend fun MessageAttachment.readChatBytes(): ByteArray = withContext(Dispatchers.IO) {
+    try {
+        requireReadableFile().readBytes().also { if (it.isEmpty()) throw unavailable() }
+    } catch (_: IOException) {
+        throw unavailable()
+    } catch (_: SecurityException) {
+        throw unavailable()
+    }
+}
+
+internal suspend fun withPendingReply(
+    create: suspend () -> Long,
+    discard: suspend (Long) -> Unit,
+    receive: suspend (Long) -> Unit
+) {
+    currentCoroutineContext().ensureActive()
+    // Keep ownership of the row even if cancellation arrives as Room commits the insert.
+    val id = withContext(NonCancellable) { create() }
+    try {
+        currentCoroutineContext().ensureActive()
+        receive(id)
+    } catch (failure: Throwable) {
+        withContext(NonCancellable) { discard(id) }
+        throw failure
     }
 }
 

@@ -75,10 +75,57 @@ class KtorXaiApiClientTest {
         }
     }
 
-    private fun KtorXaiApiClient.streamText() = streamChatRequest(
+    @Test
+    fun `Chat Completions rejects EOF after text even with usage`() = runBlocking {
+        val text = """data: {"choices":[{"delta":{"content":"partial"}}]}"""
+        val usage = """data: {"choices":[],"usage":{"cost_in_usd_ticks":12000}}"""
+        for (events in listOf(text, "$text\n\n", "$text\n\n$usage\n\n")) {
+            mockClient(contentType = "text/event-stream") { request ->
+                assertEquals("/v1/chat/completions", request.url.encodedPath)
+                200 to events
+            }.use { client ->
+                val output = mutableListOf<ChatStreamDelta>()
+                val failure = runCatching {
+                    KtorXaiApiClient(client).streamText("grok-3").toList(output)
+                }.exceptionOrNull()
+                assertEquals("partial", output.first().content)
+                assertTrue(failure is XaiApiException)
+            }
+        }
+    }
+
+    @Test
+    fun `Chat Completions stops at DONE and keeps final usage`() = runBlocking {
+        val events = """
+            : keepalive
+
+            data: {"choices":[{"delta":{"content":"Hello"}}]}
+
+            data: {"choices":[],"usage":{"cost_in_usd_ticks":12000}}
+
+            data: [DONE]
+        """.trimIndent()
+        for (ending in listOf("", "\n\ndata: invalid\n\n")) {
+            mockClient(contentType = "text/event-stream") { 200 to (events + ending) }.use { client ->
+                val output = KtorXaiApiClient(client).streamText("grok-3").toList()
+                assertEquals("Hello", output.first().content)
+                assertEquals(12_000L, output.last().tokenUsage?.costInUsdTicks)
+            }
+        }
+    }
+
+    @Test
+    fun `Chat Completions still accepts a single non streaming JSON response`() = runBlocking {
+        mockClient { 200 to """{"choices":[{"message":{"content":"Hello"}}]}""" }.use { client ->
+            val output = KtorXaiApiClient(client).streamText("grok-3").toList()
+            assertEquals("Hello", output.single().content)
+        }
+    }
+
+    private fun KtorXaiApiClient.streamText(model: String = "grok-4.7") = streamChatRequest(
         apiKey = "test",
         baseUrl = "https://example.test/v1",
-        modelId = "grok-4.7",
+        modelId = model,
         messages = listOf(ApiChatMessage(role = "user", content = "Hi")),
         modelSettings = ChatModelSettings()
     )

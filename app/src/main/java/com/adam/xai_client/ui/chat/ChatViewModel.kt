@@ -32,7 +32,7 @@ import com.adam.xai_client.domain.model.supportsFileAttachments
 import com.adam.xai_client.domain.model.supportsImageInput
 import com.adam.xai_client.domain.model.withChatTokenPricing
 import com.adam.xai_client.domain.token.TokenCounter
-import com.adam.xai_client.domain.usecase.MessageSendFailedException
+import com.adam.xai_client.domain.usecase.UserFacingException
 import com.adam.xai_client.domain.usecase.SendMessageUseCase
 import com.adam.xai_client.ui.components.toUserMessage
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -48,7 +48,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class ChatUiState(
     val chatId: Long? = null,
@@ -268,7 +268,6 @@ class ChatViewModel(
             if (_uiState.value.isSending) return@launch
             runCatching {
                 chatRepository.deleteMessage(messageId)
-                _uiState.value.chatId?.let { chatRepository.touchChat(it) }
             }.onFailure { throwable ->
                 _uiState.update { it.copy(error = throwable.toUserMessage()) }
             }
@@ -316,83 +315,62 @@ class ChatViewModel(
         }
     }
 
-    fun sendMessage() {
-        if (sendJob?.isActive == true) return
+    fun sendMessage() = sendFromChat()
+
+    private fun sendFromChat(previousUserMessage: Message? = null) {
+        if (sendJob?.isCompleted == false) return
         sendJob = viewModelScope.launch {
-            val outgoingText = _uiState.value.inputText
-            val outgoingAttachments = _uiState.value.pendingAttachments
+            val draft = _uiState.value
+            val isNew = previousUserMessage == null
+            var saved = false
             _uiState.update {
-                it.copy(
-                    isSending = true,
-                    error = null,
+                val sending = it.copy(isSending = true, error = null)
+                if (isNew) sending.copy(
                     inputText = "",
                     inputTokenCount = 0,
                     pendingAttachments = emptyList()
-                )
+                ) else sending
             }
-
-            runCatching {
-                withTimeout(SEND_TIMEOUT_MS) {
+            try {
+                withChatTimeout(SEND_TIMEOUT_MS) {
                     chatContextUpdateJob?.join()
                     val state = _uiState.value
                     sendMessageUseCase(
                         chatId = state.chatId,
-                        input = outgoingText,
+                        input = previousUserMessage?.content ?: draft.inputText,
                         selectedModelId = state.selectedModelId,
                         selectedRoleId = state.selectedRoleId,
                         modelSettings = state.modelSettings,
-                        attachments = outgoingAttachments,
+                        addUserMessage = isNew,
+                        parentMessageId = previousUserMessage?.id,
+                        attachments = if (isNew) draft.pendingAttachments else emptyList(),
                         onChatReady = { newChatId ->
+                            saved = true
                             chatIdFlow.value = newChatId
                             _uiState.update { it.copy(chatId = newChatId) }
                         }
                     )
                 }
-            }.onSuccess { newChatId ->
-                chatIdFlow.value = newChatId
+            } catch (failure: Exception) {
+                val error = if (failure is CancellationException) null else failure.toUserMessage()
                 _uiState.update {
-                    it.copy(
-                        chatId = newChatId,
-                        inputText = "",
-                        isSending = false,
-                        error = null
-                    )
+                    if (isNew && !saved) it.copy(
+                        inputText = draft.inputText,
+                        inputTokenCount = draft.inputTokenCount,
+                        pendingAttachments = draft.pendingAttachments,
+                        error = error
+                    ) else it.copy(error = error)
                 }
-            }.onFailure { throwable ->
-                if (throwable is CancellationException) {
-                    _uiState.update {
-                        it.copy(
-                            isSending = false,
-                            error = null
-                        )
-                    }
-                    return@launch
-                }
-                val failedChatId = (throwable as? MessageSendFailedException)?.chatId
-                if (failedChatId != null) {
-                    chatIdFlow.value = failedChatId
-                }
-                _uiState.update {
-                    it.copy(
-                        chatId = failedChatId ?: it.chatId,
-                        inputText = if (failedChatId == null) outgoingText else "",
-                        inputTokenCount = if (failedChatId == null) tokenCounter.count(outgoingText) else 0,
-                        pendingAttachments = if (failedChatId == null) outgoingAttachments else emptyList(),
-                        isSending = false,
-                        error = throwable.toUserMessage()
-                    )
-                }
-            }.also {
+                if (failure is CancellationException) throw failure
+            } finally {
                 _uiState.update { it.copy(isSending = false) }
-                sendJob = null
             }
         }
     }
 
     fun stopSending() {
+        // Keep sending disabled until the cancelled job has removed its pending reply.
         sendJob?.cancel()
-        sendJob = null
-        _uiState.update { it.copy(isSending = false, error = null) }
     }
 
     fun attachFile(uri: Uri, kind: MessageAttachmentKind) {
@@ -439,116 +417,21 @@ class ChatViewModel(
     }
 
     fun regenerateResponse(messageId: Long) {
-        if (sendJob?.isActive == true) return
-        sendJob = viewModelScope.launch {
-            chatContextUpdateJob?.join()
-            val state = _uiState.value
-            if (state.isSending || state.chatId == null) return@launch
-
-            val assistantIndex = state.messages.indexOfFirst {
-                it.id == messageId && it.role == MessageRole.ASSISTANT
-            }
-            if (assistantIndex <= 0) return@launch
-
-            val userMessage = state.messages
-                .take(assistantIndex)
-                .lastOrNull { it.role == MessageRole.USER }
-                ?: return@launch
-
-            _uiState.update { it.copy(isSending = true, error = null) }
-            runCatching {
-                withTimeout(SEND_TIMEOUT_MS) {
-                    sendMessageUseCase(
-                        chatId = state.chatId,
-                        input = userMessage.content,
-                        selectedModelId = state.selectedModelId,
-                        selectedRoleId = state.selectedRoleId,
-                        modelSettings = state.modelSettings,
-                        addUserMessage = false,
-                        parentMessageId = userMessage.id
-                    )
-                }
-            }.onSuccess { newChatId ->
-                chatIdFlow.value = newChatId
-                _uiState.update {
-                    it.copy(chatId = newChatId, isSending = false, error = null)
-                }
-            }.onFailure { throwable ->
-                if (throwable is CancellationException) {
-                    _uiState.update { it.copy(isSending = false, error = null) }
-                    return@launch
-                }
-                val failedChatId = (throwable as? MessageSendFailedException)?.chatId
-                if (failedChatId != null) {
-                    chatIdFlow.value = failedChatId
-                }
-                _uiState.update {
-                    it.copy(
-                        chatId = failedChatId ?: it.chatId,
-                        isSending = false,
-                        error = throwable.toUserMessage()
-                    )
-                }
-            }.also {
-                _uiState.update { it.copy(isSending = false) }
-                sendJob = null
-            }
+        val state = _uiState.value
+        if (state.chatId == null) return
+        val assistantIndex = state.messages.indexOfFirst {
+            it.id == messageId && it.role == MessageRole.ASSISTANT
         }
+        if (assistantIndex <= 0) return
+        val user = state.messages.take(assistantIndex).lastOrNull { it.role == MessageRole.USER } ?: return
+        sendFromChat(user)
     }
 
     fun resendFromUserMessage(messageId: Long) {
-        if (sendJob?.isActive == true) return
-        sendJob = viewModelScope.launch {
-            chatContextUpdateJob?.join()
-            val state = _uiState.value
-            if (state.isSending || state.chatId == null) return@launch
-
-            val userIndex = state.messages.indexOfFirst {
-                it.id == messageId && it.role == MessageRole.USER
-            }
-            if (userIndex < 0) return@launch
-
-            val userMessage = state.messages[userIndex]
-
-            _uiState.update { it.copy(isSending = true, error = null) }
-            runCatching {
-                withTimeout(SEND_TIMEOUT_MS) {
-                    sendMessageUseCase(
-                        chatId = state.chatId,
-                        input = userMessage.content,
-                        selectedModelId = state.selectedModelId,
-                        selectedRoleId = state.selectedRoleId,
-                        modelSettings = state.modelSettings,
-                        addUserMessage = false,
-                        parentMessageId = userMessage.id
-                    )
-                }
-            }.onSuccess { newChatId ->
-                chatIdFlow.value = newChatId
-                _uiState.update {
-                    it.copy(chatId = newChatId, isSending = false, error = null)
-                }
-            }.onFailure { throwable ->
-                if (throwable is CancellationException) {
-                    _uiState.update { it.copy(isSending = false, error = null) }
-                    return@launch
-                }
-                val failedChatId = (throwable as? MessageSendFailedException)?.chatId
-                if (failedChatId != null) {
-                    chatIdFlow.value = failedChatId
-                }
-                _uiState.update {
-                    it.copy(
-                        chatId = failedChatId ?: it.chatId,
-                        isSending = false,
-                        error = throwable.toUserMessage()
-                    )
-                }
-            }.also {
-                _uiState.update { it.copy(isSending = false) }
-                sendJob = null
-            }
-        }
+        val state = _uiState.value
+        if (state.chatId == null) return
+        val user = state.messages.firstOrNull { it.id == messageId && it.role == MessageRole.USER } ?: return
+        sendFromChat(user)
     }
 
     fun clearError() {
@@ -788,3 +671,7 @@ internal fun List<Message>.withMissingTokenCountsCalculated(
         }
     }
 }
+
+internal suspend fun withChatTimeout(timeoutMillis: Long, send: suspend () -> Long): Long =
+    withTimeoutOrNull(timeoutMillis) { send() }
+        ?: throw UserFacingException("Время ожидания ответа истекло. Попробуйте ещё раз.")

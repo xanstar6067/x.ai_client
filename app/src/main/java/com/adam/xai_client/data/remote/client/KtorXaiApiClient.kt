@@ -476,7 +476,7 @@ class KtorXaiApiClient(
         modelSettings: ChatModelSettings,
         promptCacheKey: String?
     ): Flow<ChatStreamDelta> = flow {
-        val response = httpClient.post(endpoint(baseUrl, "/chat/completions")) {
+        httpClient.preparePost(endpoint(baseUrl, "/chat/completions")) {
             bearerAuth(apiKey)
             headers {
                 promptCacheKey?.let { append(X_GROK_CONV_ID_HEADER, it) }
@@ -490,26 +490,14 @@ class KtorXaiApiClient(
                     settings = modelSettings
                 )
             )
-        }
-        response.ensureSuccess()
-
-        val channel = response.bodyAsChannel()
-        val eventLines = mutableListOf<String>()
-        while (!channel.isClosedForRead) {
-            val line = channel.readUTF8Line() ?: break
-            if (line.startsWith("{") && eventLines.isEmpty()) {
-                emitCompletion(line)
-                return@flow
+        }.execute { response ->
+            response.ensureSuccess()
+            response.readChatStream(onJson = { emitCompletion(it) }) { payload ->
+                if (payload == "[DONE]") true else {
+                    emitEvent(payload)
+                    false
+                }
             }
-            if (line.isBlank()) {
-                emitEvent(eventLines.joinToString(separator = "\n"))
-                eventLines.clear()
-            } else if (line.startsWith("data:")) {
-                eventLines += line.removePrefix("data:").trimStart()
-            }
-        }
-        if (eventLines.isNotEmpty()) {
-            emitEvent(eventLines.joinToString(separator = "\n"))
         }
     }
 
@@ -536,21 +524,35 @@ class KtorXaiApiClient(
             setBody(request)
         }.execute { response ->
             response.ensureSuccess(request.debugShape())
-            val channel = response.bodyAsChannel()
-            val eventLines = mutableListOf<String>()
-            while (true) {
-                val line = try {
-                    channel.readUTF8Line()
-                } catch (exception: IOException) {
-                    throw XaiApiException(200, INCOMPLETE_RESPONSES_STREAM_MESSAGE, exception)
-                }
-                if (line == null || line.isBlank()) {
-                    if (emitResponsesEvent(eventLines.joinToString(separator = "\n"))) return@execute
-                    if (line == null) throw XaiApiException(200, INCOMPLETE_RESPONSES_STREAM_MESSAGE)
-                    eventLines.clear()
-                } else if (line.startsWith("data:")) {
-                    eventLines += line.removePrefix("data:").trimStart()
-                }
+            response.readChatStream { emitResponsesEvent(it) }
+        }
+    }
+
+    private suspend fun HttpResponse.readChatStream(
+        onJson: (suspend (String) -> Unit)? = null,
+        onEvent: suspend (String) -> Boolean
+    ) {
+        val channel = bodyAsChannel()
+        val eventLines = mutableListOf<String>()
+        var receivedData = false
+        while (true) {
+            val line = try {
+                channel.readUTF8Line()
+            } catch (exception: IOException) {
+                throw XaiApiException(200, INCOMPLETE_STREAM_MESSAGE, exception)
+            }
+            if (line == null || line.isBlank()) {
+                val payload = eventLines.joinToString("\n").trim()
+                if (payload.isNotEmpty() && onEvent(payload)) return
+                if (line == null) throw XaiApiException(200, INCOMPLETE_STREAM_MESSAGE)
+                eventLines.clear()
+            } else if (line.startsWith("data:")) {
+                receivedData = true
+                eventLines += line.removePrefix("data:").trimStart()
+            } else if (!receivedData && onJson != null && line.startsWith("{")) {
+                // Some compatible servers return a single JSON completion despite stream=true.
+                onJson(line)
+                return
             }
         }
     }
@@ -573,10 +575,7 @@ class KtorXaiApiClient(
         }
     }
 
-    private suspend fun kotlinx.coroutines.flow.FlowCollector<ChatStreamDelta>.emitEvent(data: String) {
-        val payload = data.trim()
-        if (payload.isBlank() || payload == "[DONE]") return
-
+    private suspend fun kotlinx.coroutines.flow.FlowCollector<ChatStreamDelta>.emitEvent(payload: String) {
         throwIfApiError(payload)
         val chunk = json.decodeFromString<ChatCompletionResponseDto>(payload)
         val delta = chunk.choices.firstOrNull()?.delta
@@ -594,20 +593,18 @@ class KtorXaiApiClient(
         }
     }
 
-    private suspend fun kotlinx.coroutines.flow.FlowCollector<ChatStreamDelta>.emitResponsesEvent(data: String): Boolean {
-        val payload = data.trim()
-        if (payload.isBlank()) return false
-        if (payload == "[DONE]") throw XaiApiException(200, INCOMPLETE_RESPONSES_STREAM_MESSAGE)
+    private suspend fun kotlinx.coroutines.flow.FlowCollector<ChatStreamDelta>.emitResponsesEvent(payload: String): Boolean {
+        if (payload == "[DONE]") throw XaiApiException(200, INCOMPLETE_STREAM_MESSAGE)
 
         throwIfApiError(payload)
         val event = try {
             json.decodeFromString<ResponsesStreamEventDto>(payload)
         } catch (exception: SerializationException) {
-            throw XaiApiException(200, INCOMPLETE_RESPONSES_STREAM_MESSAGE, exception)
+            throw XaiApiException(200, INCOMPLETE_STREAM_MESSAGE, exception)
         }
         when (event.type) {
             "response.completed" -> {
-                val completed = event.response ?: throw XaiApiException(200, INCOMPLETE_RESPONSES_STREAM_MESSAGE)
+                val completed = event.response ?: throw XaiApiException(200, INCOMPLETE_STREAM_MESSAGE)
                 emit(
                     ChatStreamDelta(
                         tokenUsage = completed.usage?.asDomain(),
@@ -616,8 +613,8 @@ class KtorXaiApiClient(
                 )
                 return true
             }
-            "response.failed", "response.incomplete" -> throw XaiApiException(200, INCOMPLETE_RESPONSES_STREAM_MESSAGE)
-            "error" -> throw XaiApiException(200, payload.stringField("message") ?: INCOMPLETE_RESPONSES_STREAM_MESSAGE)
+            "response.failed", "response.incomplete" -> throw XaiApiException(200, INCOMPLETE_STREAM_MESSAGE)
+            "error" -> throw XaiApiException(200, payload.stringField("message") ?: INCOMPLETE_STREAM_MESSAGE)
         }
         val reasoningDelta = if (event.type?.contains("reasoning", ignoreCase = true) == true) {
             event.delta?.takeIf { it.isNotEmpty() }
@@ -741,7 +738,7 @@ class KtorXaiApiClient(
     }
 
     private companion object {
-        const val INCOMPLETE_RESPONSES_STREAM_MESSAGE = "Поток xAI завершился до получения полного ответа. Попробуйте ещё раз."
+        const val INCOMPLETE_STREAM_MESSAGE = "Поток xAI завершился до получения полного ответа. Попробуйте ещё раз."
         const val VIDEO_POLL_INTERVAL_MS = 5_000L
         const val X_GROK_CONV_ID_HEADER = "x-grok-conv-id"
         val VIDEO_POLL_TIMEOUT_MS = 15.minutes.inWholeMilliseconds

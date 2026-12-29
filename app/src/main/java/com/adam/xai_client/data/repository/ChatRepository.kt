@@ -160,37 +160,47 @@ class ChatRepository(
         }
     }
 
-    suspend fun deleteMessage(messageId: Long) {
-        database.withTransaction {
-            val message = messageDao.getMessage(messageId) ?: return@withTransaction
-            val children = messageDao.getChildMessages(messageId)
-            val replacementChildId = message.activeChildMessageId
-                ?.takeIf { activeChildId -> children.any { it.id == activeChildId } }
-                ?: children.firstOrNull()?.id
-                ?: message.parentMessageId?.let { parentId ->
-                    messageDao.getChildMessages(parentId)
-                        .firstOrNull { it.id != messageId }
-                        ?.id
-                }
-
-            messageDao.updateParentForChildren(
-                oldParentMessageId = messageId,
-                parentMessageId = message.parentMessageId
-            )
-            message.parentMessageId?.let { parentId ->
-                val parent = messageDao.getMessage(parentId)
-                if (parent?.activeChildMessageId == messageId) {
-                    messageDao.updateActiveChild(parentId, replacementChildId)
-                }
-            }
-            messageDao.deleteMessageById(messageId)
-        }
+    suspend fun deleteMessage(messageId: Long) = database.withTransaction {
+        val message = messageDao.getMessage(messageId) ?: return@withTransaction
+        removeFromBranch(message)
+        messageDao.clearChatResponseIds(message.chatId)
+        touchChat(message.chatId)
     }
 
-    suspend fun deleteMessages(messageIds: List<Long>) {
-        if (messageIds.isNotEmpty()) {
-            messageDao.deleteMessagesByIds(messageIds)
+    internal suspend fun discardPendingReply(messageId: Long) = database.withTransaction {
+        val message = messageDao.getMessage(messageId) ?: return@withTransaction
+        // A pending leaf was never part of a completed server conversation.
+        check(message.role == MessageRole.ASSISTANT && message.responseId == null)
+        removeFromBranch(message)
+        touchChat(message.chatId)
+    }
+
+    private suspend fun removeFromBranch(message: MessageEntity) {
+        val messageId = message.id
+        val children = messageDao.getChildMessages(messageId)
+        val replacementChildId = message.activeChildMessageId
+            ?.takeIf { activeChildId -> children.any { it.id == activeChildId } }
+            ?: children.firstOrNull()?.id
+            ?: message.parentMessageId?.let { parentId ->
+                messageDao.getChildMessages(parentId)
+                    .firstOrNull { it.id != messageId }
+                    ?.id
+            }
+        messageDao.updateParentForChildren(
+            oldParentMessageId = messageId,
+            parentMessageId = message.parentMessageId
+        )
+        message.parentMessageId?.let { parentId ->
+            val parent = messageDao.getMessage(parentId)
+            if (parent?.activeChildMessageId == messageId) {
+                messageDao.updateActiveChild(parentId, replacementChildId)
+            }
         }
+        messageDao.deleteMessageById(messageId)
+    }
+
+    suspend fun deleteMessages(messageIds: List<Long>) = database.withTransaction {
+        messageIds.forEach { deleteMessage(it) }
     }
 
     suspend fun getMessages(chatId: Long): List<Message> {
