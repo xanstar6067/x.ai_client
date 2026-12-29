@@ -1,5 +1,25 @@
 package com.adam.xai_client.navigation
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.PermMedia
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.navigation.compose.currentBackStackEntryAsState
+import com.adam.xai_client.ui.haptics.rememberHapticClick
+import com.adam.xai_client.ui.settings.SettingsMenu
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,7 +53,23 @@ import com.adam.xai_client.ui.videos.VideoGenerationViewModel
 @Composable
 fun XaiChatNavHost(container: AppContainer) {
     val navController = rememberNavController()
-    fun openStudio(screen: Screen) {
+    val entry by navController.currentBackStackEntryAsState()
+    val route = entry?.destination?.route
+    var videoSelected by rememberSaveable { mutableStateOf(false) }
+
+    fun showChats() {
+        navController.popBackStack(Screen.ChatList.route, inclusive = false, saveState = true)
+    }
+
+    fun openSection(screen: Screen) {
+        if (screen.route == navController.currentDestination?.route) return
+        if (screen == Screen.ChatList) {
+            showChats()
+            return
+        }
+        if (screen == Screen.Images || screen == Screen.Videos) {
+            videoSelected = screen == Screen.Videos
+        }
         navController.navigate(screen.route) {
             popUpTo(Screen.ChatList.route) { saveState = true }
             launchSingleTop = true
@@ -46,260 +82,295 @@ fun XaiChatNavHost(container: AppContainer) {
         .value
 
     CompositionLocalProvider(LocalUiHapticsEnabled provides uiHapticsEnabled) {
-        NavHost(
-            navController = navController,
-            startDestination = Screen.ChatList.route
-        ) {
-        composable(Screen.ChatList.route) {
-            val viewModel: ChatListViewModel = viewModel(
-                factory = ChatListViewModel.factory(container)
-            )
-            val state = viewModel.uiState.collectAsStateWithLifecycle().value
-            ChatListScreen(
-                state = state,
-                onOpenChat = { chatId -> navController.navigate(Screen.Chat.route(chatId)) },
-                onNewChat = { navController.navigate(Screen.NewChat.route) },
-                onDeleteChat = viewModel::deleteChat,
-                onDuplicateChat = viewModel::duplicateChat,
-                onOpenSettings = { navController.navigate(Screen.Settings.route) },
-                onOpenRoles = { navController.navigate(Screen.Roles.route) },
-                onOpenImages = { openStudio(Screen.Images) },
-                onOpenVideos = { openStudio(Screen.Videos) },
-                onOpenBackups = { navController.navigate(Screen.Backups.route) },
-                onErrorShown = viewModel::clearError
-            )
-        }
+        Scaffold(
+            contentWindowInsets = WindowInsets(0),
+            bottomBar = {
+                val studio = route == Screen.Images.route || route == Screen.Videos.route
+                if (studio || route == Screen.ChatList.route || route == Screen.SettingsMenu.route) {
+                    NavigationBar {
+                        NavigationBarItem(
+                            selected = route == Screen.ChatList.route,
+                            onClick = rememberHapticClick { openSection(Screen.ChatList) },
+                            icon = { Icon(Icons.Default.Forum, null) },
+                            label = { Text("Чаты") }
+                        )
+                        NavigationBarItem(
+                            selected = studio,
+                            onClick = rememberHapticClick {
+                                openSection(if (videoSelected) Screen.Videos else Screen.Images)
+                            },
+                            icon = { Icon(Icons.Default.PermMedia, null) },
+                            label = { Text("Студия") }
+                        )
+                        NavigationBarItem(
+                            selected = route == Screen.SettingsMenu.route,
+                            onClick = rememberHapticClick { openSection(Screen.SettingsMenu) },
+                            icon = { Icon(Icons.Default.Settings, null) },
+                            label = { Text("Настройки") }
+                        )
+                    }
+                }
+            }
+        ) { padding ->
+            NavHost(
+                modifier = Modifier.padding(padding).consumeWindowInsets(padding),
+                navController = navController,
+                startDestination = Screen.ChatList.route
+            ) {
+                composable(Screen.ChatList.route) {
+                    val viewModel: ChatListViewModel = viewModel(
+                        factory = ChatListViewModel.factory(container)
+                    )
+                    val state = viewModel.uiState.collectAsStateWithLifecycle().value
+                    ChatListScreen(
+                        state = state,
+                        onOpenChat = { chatId -> navController.navigate(Screen.Chat.route(chatId)) },
+                        onNewChat = { navController.navigate(Screen.NewChat.route) },
+                        onDeleteChat = viewModel::deleteChat,
+                        onDuplicateChat = viewModel::duplicateChat,
+                        onErrorShown = viewModel::clearError
+                    )
+                }
 
-        composable(Screen.NewChat.route) {
-            val viewModel: ChatViewModel = viewModel(
-                key = "chat-new",
-                factory = ChatViewModel.factory(container = container, chatId = null)
-            )
-            val state = viewModel.uiState.collectAsStateWithLifecycle().value
-            ChatScreen(
-                state = state,
-                onInputChange = viewModel::onInputChange,
-                onModelSelected = viewModel::onModelSelected,
-                onRoleSelected = viewModel::onRoleSelected,
-                onSend = viewModel::sendMessage,
-                onStopSending = viewModel::stopSending,
-                onRegenerate = viewModel::regenerateResponse,
-                onResendMessage = viewModel::resendFromUserMessage,
-                onSwitchMessageVersion = viewModel::switchMessageVersion,
-                onUpdateMessage = viewModel::updateMessageText,
-                onDeleteMessage = viewModel::deleteMessage,
-                onModelInfoOpenChange = viewModel::setModelInfoOpen,
-                onModelSettingsOpenChange = viewModel::setModelSettingsOpen,
-                onMaxTokensChange = viewModel::updateMaxTokens,
-                onTemperatureChange = viewModel::updateTemperature,
-                onTopPChange = viewModel::updateTopP,
-                onFrequencyPenaltyChange = viewModel::updateFrequencyPenalty,
-                onPresencePenaltyChange = viewModel::updatePresencePenalty,
-                onReasoningEffortChange = viewModel::updateReasoningEffort,
-                onContextMessageLimitChange = viewModel::updateContextMessageLimit,
-                onWebSearchEnabledChange = viewModel::updateWebSearchEnabled,
-                onAttachmentSelected = viewModel::attachFile,
-                onRemoveAttachment = viewModel::removePendingAttachment,
-                onResetModelSettings = viewModel::resetModelSettings,
-                onBack = { navController.popBackStack() },
-                onErrorShown = viewModel::clearError
-            )
-        }
+                composable(Screen.NewChat.route) {
+                    val viewModel: ChatViewModel = viewModel(
+                        key = "chat-new",
+                        factory = ChatViewModel.factory(container = container, chatId = null)
+                    )
+                    val state = viewModel.uiState.collectAsStateWithLifecycle().value
+                    ChatScreen(
+                        state = state,
+                        onInputChange = viewModel::onInputChange,
+                        onModelSelected = viewModel::onModelSelected,
+                        onRoleSelected = viewModel::onRoleSelected,
+                        onSend = viewModel::sendMessage,
+                        onStopSending = viewModel::stopSending,
+                        onRegenerate = viewModel::regenerateResponse,
+                        onResendMessage = viewModel::resendFromUserMessage,
+                        onSwitchMessageVersion = viewModel::switchMessageVersion,
+                        onUpdateMessage = viewModel::updateMessageText,
+                        onDeleteMessage = viewModel::deleteMessage,
+                        onModelInfoOpenChange = viewModel::setModelInfoOpen,
+                        onModelSettingsOpenChange = viewModel::setModelSettingsOpen,
+                        onMaxTokensChange = viewModel::updateMaxTokens,
+                        onTemperatureChange = viewModel::updateTemperature,
+                        onTopPChange = viewModel::updateTopP,
+                        onFrequencyPenaltyChange = viewModel::updateFrequencyPenalty,
+                        onPresencePenaltyChange = viewModel::updatePresencePenalty,
+                        onReasoningEffortChange = viewModel::updateReasoningEffort,
+                        onContextMessageLimitChange = viewModel::updateContextMessageLimit,
+                        onWebSearchEnabledChange = viewModel::updateWebSearchEnabled,
+                        onAttachmentSelected = viewModel::attachFile,
+                        onRemoveAttachment = viewModel::removePendingAttachment,
+                        onResetModelSettings = viewModel::resetModelSettings,
+                        onBack = { navController.popBackStack() },
+                        onErrorShown = viewModel::clearError
+                    )
+                }
 
-        composable(
-            route = Screen.Chat.pattern,
-            arguments = listOf(navArgument(Screen.Chat.ARG_CHAT_ID) { type = NavType.LongType })
-        ) { backStackEntry ->
-            val chatId = backStackEntry.arguments?.getLong(Screen.Chat.ARG_CHAT_ID)
-            val viewModel: ChatViewModel = viewModel(
-                key = "chat-$chatId",
-                factory = ChatViewModel.factory(container = container, chatId = chatId)
-            )
-            val state = viewModel.uiState.collectAsStateWithLifecycle().value
-            ChatScreen(
-                state = state,
-                onInputChange = viewModel::onInputChange,
-                onModelSelected = viewModel::onModelSelected,
-                onRoleSelected = viewModel::onRoleSelected,
-                onSend = viewModel::sendMessage,
-                onStopSending = viewModel::stopSending,
-                onRegenerate = viewModel::regenerateResponse,
-                onResendMessage = viewModel::resendFromUserMessage,
-                onSwitchMessageVersion = viewModel::switchMessageVersion,
-                onUpdateMessage = viewModel::updateMessageText,
-                onDeleteMessage = viewModel::deleteMessage,
-                onModelInfoOpenChange = viewModel::setModelInfoOpen,
-                onModelSettingsOpenChange = viewModel::setModelSettingsOpen,
-                onMaxTokensChange = viewModel::updateMaxTokens,
-                onTemperatureChange = viewModel::updateTemperature,
-                onTopPChange = viewModel::updateTopP,
-                onFrequencyPenaltyChange = viewModel::updateFrequencyPenalty,
-                onPresencePenaltyChange = viewModel::updatePresencePenalty,
-                onReasoningEffortChange = viewModel::updateReasoningEffort,
-                onContextMessageLimitChange = viewModel::updateContextMessageLimit,
-                onWebSearchEnabledChange = viewModel::updateWebSearchEnabled,
-                onAttachmentSelected = viewModel::attachFile,
-                onRemoveAttachment = viewModel::removePendingAttachment,
-                onResetModelSettings = viewModel::resetModelSettings,
-                onBack = { navController.popBackStack() },
-                onErrorShown = viewModel::clearError
-            )
-        }
+                composable(
+                    route = Screen.Chat.pattern,
+                    arguments = listOf(navArgument(Screen.Chat.ARG_CHAT_ID) { type = NavType.LongType })
+                ) { backStackEntry ->
+                    val chatId = backStackEntry.arguments?.getLong(Screen.Chat.ARG_CHAT_ID)
+                    val viewModel: ChatViewModel = viewModel(
+                        key = "chat-$chatId",
+                        factory = ChatViewModel.factory(container = container, chatId = chatId)
+                    )
+                    val state = viewModel.uiState.collectAsStateWithLifecycle().value
+                    ChatScreen(
+                        state = state,
+                        onInputChange = viewModel::onInputChange,
+                        onModelSelected = viewModel::onModelSelected,
+                        onRoleSelected = viewModel::onRoleSelected,
+                        onSend = viewModel::sendMessage,
+                        onStopSending = viewModel::stopSending,
+                        onRegenerate = viewModel::regenerateResponse,
+                        onResendMessage = viewModel::resendFromUserMessage,
+                        onSwitchMessageVersion = viewModel::switchMessageVersion,
+                        onUpdateMessage = viewModel::updateMessageText,
+                        onDeleteMessage = viewModel::deleteMessage,
+                        onModelInfoOpenChange = viewModel::setModelInfoOpen,
+                        onModelSettingsOpenChange = viewModel::setModelSettingsOpen,
+                        onMaxTokensChange = viewModel::updateMaxTokens,
+                        onTemperatureChange = viewModel::updateTemperature,
+                        onTopPChange = viewModel::updateTopP,
+                        onFrequencyPenaltyChange = viewModel::updateFrequencyPenalty,
+                        onPresencePenaltyChange = viewModel::updatePresencePenalty,
+                        onReasoningEffortChange = viewModel::updateReasoningEffort,
+                        onContextMessageLimitChange = viewModel::updateContextMessageLimit,
+                        onWebSearchEnabledChange = viewModel::updateWebSearchEnabled,
+                        onAttachmentSelected = viewModel::attachFile,
+                        onRemoveAttachment = viewModel::removePendingAttachment,
+                        onResetModelSettings = viewModel::resetModelSettings,
+                        onBack = { navController.popBackStack() },
+                        onErrorShown = viewModel::clearError
+                    )
+                }
 
-        composable(Screen.Settings.route) {
-            val viewModel: SettingsViewModel = viewModel(
-                factory = SettingsViewModel.factory(container)
-            )
-            val state = viewModel.uiState.collectAsStateWithLifecycle().value
-            SettingsScreen(
-                state = state,
-                onApiKeyChange = viewModel::onApiKeyChange,
-                onBaseUrlChange = viewModel::onBaseUrlChange,
-                onPromptCachingChange = viewModel::onPromptCachingChange,
-                onStreamingHapticsChange = viewModel::onStreamingHapticsChange,
-                onUiHapticsChange = viewModel::onUiHapticsChange,
-                onThemeModeChange = viewModel::onThemeModeChange,
-                onNamingModelSelected = viewModel::onNamingModelSelected,
-                onOpenModels = { navController.navigate(Screen.Models.route) },
-                onOpenPricing = { navController.navigate(Screen.Pricing.route) },
-                onSave = viewModel::save,
-                onCheckConnection = viewModel::checkConnection,
-                onBack = { navController.popBackStack() },
-                onMessageShown = viewModel::clearTransientMessages
-            )
-        }
+                composable(Screen.SettingsMenu.route) {
+                    SettingsMenu(
+                        onOpenModels = { navController.navigate(Screen.Models.route) },
+                        onOpenRoles = { navController.navigate(Screen.Roles.route) },
+                        onOpenPricing = { navController.navigate(Screen.Pricing.route) },
+                        onOpenBackups = { navController.navigate(Screen.Backups.route) },
+                        onOpenSettings = { navController.navigate(Screen.Settings.route) }
+                    )
+                }
 
-        composable(Screen.Models.route) {
-            val viewModel: ModelsViewModel = viewModel(
-                factory = ModelsViewModel.factory(container)
-            )
-            val state = viewModel.uiState.collectAsStateWithLifecycle().value
-            ModelsScreen(
-                state = state,
-                onRefresh = viewModel::refreshModels,
-                onToggleModel = viewModel::setModelEnabled,
-                onBack = { navController.popBackStack() },
-                onMessageShown = viewModel::clearTransientMessages
-            )
-        }
+                composable(Screen.Settings.route) {
+                    val viewModel: SettingsViewModel = viewModel(
+                        factory = SettingsViewModel.factory(container)
+                    )
+                    val state = viewModel.uiState.collectAsStateWithLifecycle().value
+                    SettingsScreen(
+                        state = state,
+                        onApiKeyChange = viewModel::onApiKeyChange,
+                        onBaseUrlChange = viewModel::onBaseUrlChange,
+                        onPromptCachingChange = viewModel::onPromptCachingChange,
+                        onStreamingHapticsChange = viewModel::onStreamingHapticsChange,
+                        onUiHapticsChange = viewModel::onUiHapticsChange,
+                        onThemeModeChange = viewModel::onThemeModeChange,
+                        onNamingModelSelected = viewModel::onNamingModelSelected,
+                        onSave = viewModel::save,
+                        onCheckConnection = viewModel::checkConnection,
+                        onBack = { navController.popBackStack() },
+                        onMessageShown = viewModel::clearTransientMessages
+                    )
+                }
 
-        composable(Screen.Pricing.route) {
-            val viewModel: PricingViewModel = viewModel(
-                factory = PricingViewModel.factory(container)
-            )
-            val state = viewModel.uiState.collectAsStateWithLifecycle().value
-            PricingScreen(
-                state = state,
-                onAutofill = viewModel::autofillKnownPrices,
-                onPriceChange = viewModel::updatePrice,
-                onSave = viewModel::save,
-                onBack = { navController.popBackStack() },
-                onMessageShown = viewModel::clearTransientMessages
-            )
-        }
+                composable(Screen.Models.route) {
+                    val viewModel: ModelsViewModel = viewModel(
+                        factory = ModelsViewModel.factory(container)
+                    )
+                    val state = viewModel.uiState.collectAsStateWithLifecycle().value
+                    ModelsScreen(
+                        state = state,
+                        onRefresh = viewModel::refreshModels,
+                        onToggleModel = viewModel::setModelEnabled,
+                        onBack = { navController.popBackStack() },
+                        onMessageShown = viewModel::clearTransientMessages
+                    )
+                }
 
-        composable(Screen.Roles.route) {
-            val viewModel: RolesViewModel = viewModel(
-                factory = RolesViewModel.factory(container)
-            )
-            val state = viewModel.uiState.collectAsStateWithLifecycle().value
-            RolesScreen(
-                state = state,
-                onCreateRole = viewModel::createRole,
-                onUpdateRole = viewModel::updateRole,
-                onDeleteRole = viewModel::deleteRole,
-                onSetDefaultRole = viewModel::setDefaultRole,
-                onBack = { navController.popBackStack() },
-                onMessageShown = viewModel::clearTransientMessages
-            )
-        }
+                composable(Screen.Pricing.route) {
+                    val viewModel: PricingViewModel = viewModel(
+                        factory = PricingViewModel.factory(container)
+                    )
+                    val state = viewModel.uiState.collectAsStateWithLifecycle().value
+                    PricingScreen(
+                        state = state,
+                        onAutofill = viewModel::autofillKnownPrices,
+                        onPriceChange = viewModel::updatePrice,
+                        onSave = viewModel::save,
+                        onBack = { navController.popBackStack() },
+                        onMessageShown = viewModel::clearTransientMessages
+                    )
+                }
 
-        composable(Screen.Images.route) {
-            val viewModel: ImageGenerationViewModel = viewModel(
-                factory = ImageGenerationViewModel.factory(container)
-            )
-            val state = viewModel.uiState.collectAsStateWithLifecycle().value
-            ImageGenerationScreen(
-                state = state,
-                onPromptChange = viewModel::onPromptChange,
-                onSourceImageUrlChange = viewModel::onSourceImageUrlChange,
-                onSourceImageFilesSelected = viewModel::onSourceImageFilesSelected,
-                onRemoveSourceImage = viewModel::removeSourceImage,
-                onAspectRatioChange = viewModel::onAspectRatioChange,
-                onResolutionChange = viewModel::onResolutionChange,
-                onQualityChange = viewModel::onQualityChange,
-                onModelSelected = viewModel::onModelSelected,
-                onChatSelected = viewModel::onChatSelected,
-                onNewChat = viewModel::newChat,
-                onDeleteChat = viewModel::deleteChat,
-                onDuplicateChat = viewModel::duplicateChat,
-                onImageSettingsOpenChange = viewModel::setImageSettingsOpen,
-                onModelInfoOpenChange = viewModel::setModelInfoOpen,
-                onSwitchMode = { openStudio(Screen.Videos) },
-                onEditFromMessage = viewModel::editFromMessage,
-                onUpdateUserMessage = viewModel::updateUserMessageText,
-                onDeleteMessage = viewModel::deleteMessage,
-                onClearEditSource = viewModel::clearEditSource,
-                onGenerate = viewModel::generate,
-                onStopGeneration = viewModel::stopGeneration,
-                onGenerateFromMessage = viewModel::generateFromUserMessage,
-                onRegenerate = viewModel::regenerateResponse,
-                onSwitchMessageVersion = viewModel::switchMessageVersion,
-                onSave = viewModel::save,
-                onStoragePermissionDenied = viewModel::onStoragePermissionDenied,
-                onBack = { navController.popBackStack() },
-                onMessageShown = viewModel::clearTransientMessages
-            )
-        }
+                composable(Screen.Roles.route) {
+                    val viewModel: RolesViewModel = viewModel(
+                        factory = RolesViewModel.factory(container)
+                    )
+                    val state = viewModel.uiState.collectAsStateWithLifecycle().value
+                    RolesScreen(
+                        state = state,
+                        onCreateRole = viewModel::createRole,
+                        onUpdateRole = viewModel::updateRole,
+                        onDeleteRole = viewModel::deleteRole,
+                        onSetDefaultRole = viewModel::setDefaultRole,
+                        onBack = { navController.popBackStack() },
+                        onMessageShown = viewModel::clearTransientMessages
+                    )
+                }
 
-        composable(Screen.Videos.route) {
-            val viewModel: VideoGenerationViewModel = viewModel(
-                factory = VideoGenerationViewModel.factory(container)
-            )
-            val state = viewModel.uiState.collectAsStateWithLifecycle().value
-            VideoGenerationScreen(
-                state = state,
-                onPromptChange = viewModel::onPromptChange,
-                onSourceImageUrlChange = viewModel::onSourceImageUrlChange,
-                onSourceImageFileSelected = viewModel::onSourceImageFileSelected,
-                onDurationChange = viewModel::onDurationChange,
-                onAspectRatioChange = viewModel::onAspectRatioChange,
-                onResolutionChange = viewModel::onResolutionChange,
-                onModelSelected = viewModel::onModelSelected,
-                onChatSelected = viewModel::onChatSelected,
-                onNewChat = viewModel::newChat,
-                onDeleteChat = viewModel::deleteChat,
-                onDuplicateChat = viewModel::duplicateChat,
-                onVideoSettingsOpenChange = viewModel::setVideoSettingsOpen,
-                onModelInfoOpenChange = viewModel::setModelInfoOpen,
-                onSwitchMode = { openStudio(Screen.Images) },
-                onUpdateUserMessage = viewModel::updateUserMessageText,
-                onDeleteMessage = viewModel::deleteMessage,
-                onGenerate = viewModel::generate,
-                onStopGeneration = viewModel::stopGeneration,
-                onGenerateFromMessage = viewModel::generateFromUserMessage,
-                onRegenerate = viewModel::regenerateResponse,
-                onSwitchMessageVersion = viewModel::switchMessageVersion,
-                onSave = viewModel::save,
-                onStoragePermissionDenied = viewModel::onStoragePermissionDenied,
-                onBack = { navController.popBackStack() },
-                onMessageShown = viewModel::clearTransientMessages
-            )
-        }
+                composable(Screen.Images.route) {
+                    val viewModel: ImageGenerationViewModel = viewModel(
+                        factory = ImageGenerationViewModel.factory(container)
+                    )
+                    val state = viewModel.uiState.collectAsStateWithLifecycle().value
+                    ImageGenerationScreen(
+                        state = state,
+                        onPromptChange = viewModel::onPromptChange,
+                        onSourceImageUrlChange = viewModel::onSourceImageUrlChange,
+                        onSourceImageFilesSelected = viewModel::onSourceImageFilesSelected,
+                        onRemoveSourceImage = viewModel::removeSourceImage,
+                        onAspectRatioChange = viewModel::onAspectRatioChange,
+                        onResolutionChange = viewModel::onResolutionChange,
+                        onQualityChange = viewModel::onQualityChange,
+                        onModelSelected = viewModel::onModelSelected,
+                        onChatSelected = viewModel::onChatSelected,
+                        onNewChat = viewModel::newChat,
+                        onDeleteChat = viewModel::deleteChat,
+                        onDuplicateChat = viewModel::duplicateChat,
+                        onImageSettingsOpenChange = viewModel::setImageSettingsOpen,
+                        onModelInfoOpenChange = viewModel::setModelInfoOpen,
+                        onSwitchMode = { openSection(Screen.Videos) },
+                        onEditFromMessage = viewModel::editFromMessage,
+                        onUpdateUserMessage = viewModel::updateUserMessageText,
+                        onDeleteMessage = viewModel::deleteMessage,
+                        onClearEditSource = viewModel::clearEditSource,
+                        onGenerate = viewModel::generate,
+                        onStopGeneration = viewModel::stopGeneration,
+                        onGenerateFromMessage = viewModel::generateFromUserMessage,
+                        onRegenerate = viewModel::regenerateResponse,
+                        onSwitchMessageVersion = viewModel::switchMessageVersion,
+                        onSave = viewModel::save,
+                        onStoragePermissionDenied = viewModel::onStoragePermissionDenied,
+                        onBack = ::showChats,
+                        onMessageShown = viewModel::clearTransientMessages
+                    )
+                }
 
-        composable(Screen.Backups.route) {
-            val viewModel: BackupViewModel = viewModel(
-                factory = BackupViewModel.factory(container)
-            )
-            val state = viewModel.uiState.collectAsStateWithLifecycle().value
-            BackupScreen(
-                state = state,
-                onExport = viewModel::exportBackup,
-                onImport = viewModel::importBackup,
-                onBack = { navController.popBackStack() },
-                onMessageShown = viewModel::clearTransientMessages
-            )
-        }
+                composable(Screen.Videos.route) {
+                    val viewModel: VideoGenerationViewModel = viewModel(
+                        factory = VideoGenerationViewModel.factory(container)
+                    )
+                    val state = viewModel.uiState.collectAsStateWithLifecycle().value
+                    VideoGenerationScreen(
+                        state = state,
+                        onPromptChange = viewModel::onPromptChange,
+                        onSourceImageUrlChange = viewModel::onSourceImageUrlChange,
+                        onSourceImageFileSelected = viewModel::onSourceImageFileSelected,
+                        onDurationChange = viewModel::onDurationChange,
+                        onAspectRatioChange = viewModel::onAspectRatioChange,
+                        onResolutionChange = viewModel::onResolutionChange,
+                        onModelSelected = viewModel::onModelSelected,
+                        onChatSelected = viewModel::onChatSelected,
+                        onNewChat = viewModel::newChat,
+                        onDeleteChat = viewModel::deleteChat,
+                        onDuplicateChat = viewModel::duplicateChat,
+                        onVideoSettingsOpenChange = viewModel::setVideoSettingsOpen,
+                        onModelInfoOpenChange = viewModel::setModelInfoOpen,
+                        onSwitchMode = { openSection(Screen.Images) },
+                        onUpdateUserMessage = viewModel::updateUserMessageText,
+                        onDeleteMessage = viewModel::deleteMessage,
+                        onGenerate = viewModel::generate,
+                        onStopGeneration = viewModel::stopGeneration,
+                        onGenerateFromMessage = viewModel::generateFromUserMessage,
+                        onRegenerate = viewModel::regenerateResponse,
+                        onSwitchMessageVersion = viewModel::switchMessageVersion,
+                        onSave = viewModel::save,
+                        onStoragePermissionDenied = viewModel::onStoragePermissionDenied,
+                        onBack = ::showChats,
+                        onMessageShown = viewModel::clearTransientMessages
+                    )
+                }
+
+                composable(Screen.Backups.route) {
+                    val viewModel: BackupViewModel = viewModel(
+                        factory = BackupViewModel.factory(container)
+                    )
+                    val state = viewModel.uiState.collectAsStateWithLifecycle().value
+                    BackupScreen(
+                        state = state,
+                        onExport = viewModel::exportBackup,
+                        onImport = viewModel::importBackup,
+                        onBack = { navController.popBackStack() },
+                        onMessageShown = viewModel::clearTransientMessages
+                    )
+                }
+            }
         }
     }
 }
@@ -307,6 +378,7 @@ fun XaiChatNavHost(container: AppContainer) {
 private sealed class Screen(val route: String) {
     data object ChatList : Screen("chat_list")
     data object NewChat : Screen("chat/new")
+    data object SettingsMenu : Screen("settings_menu")
     data object Settings : Screen("settings")
     data object Models : Screen("models")
     data object Pricing : Screen("pricing")

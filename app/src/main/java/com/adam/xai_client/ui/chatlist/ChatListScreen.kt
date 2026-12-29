@@ -1,44 +1,30 @@
 package com.adam.xai_client.ui.chatlist
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Backup
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.adam.xai_client.domain.model.Chat
 import com.adam.xai_client.domain.model.redirectsToGrok43
@@ -46,8 +32,13 @@ import com.adam.xai_client.ui.components.SafeSnackbarHost
 import com.adam.xai_client.ui.components.TransientSnackbar
 import com.adam.xai_client.ui.haptics.UiHapticSignal
 import com.adam.xai_client.ui.haptics.rememberHapticClick
-import java.text.DateFormat
-import java.util.Date
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -57,21 +48,32 @@ fun ChatListScreen(
     onNewChat: () -> Unit,
     onDeleteChat: (Long) -> Unit,
     onDuplicateChat: (Long) -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenRoles: () -> Unit,
-    onOpenImages: () -> Unit,
-    onOpenVideos: () -> Unit,
-    onOpenBackups: () -> Unit,
     onErrorShown: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var chatPendingDeletion by remember { mutableStateOf<Chat?>(null) }
     var chatPendingDuplication by remember { mutableStateOf<Chat?>(null) }
-    val hapticOpenImages = rememberHapticClick(onOpenImages)
-    val hapticOpenVideos = rememberHapticClick(onOpenVideos)
-    val hapticOpenRoles = rememberHapticClick(onOpenRoles)
-    val hapticOpenBackups = rememberHapticClick(onOpenBackups)
-    val hapticOpenSettings = rememberHapticClick(onOpenSettings)
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    fun closeSearch() {
+        searching = false
+        query = ""
+    }
+    BackHandler(enabled = searching, onBack = ::closeSearch)
+    val zone = ZoneId.systemDefault()
+    val today by produceState(LocalDate.now(zone), zone) {
+        while (true) {
+            val now = ZonedDateTime.now(zone)
+            value = now.toLocalDate()
+            val midnight = value.plusDays(1).atStartOfDay(zone)
+            delay(Duration.between(now, midnight).toMillis().coerceAtLeast(1))
+        }
+    }
+    val groups = remember(state.chats, query, zone) {
+        val filter = query.trim()
+        state.chats.filter { it.title.contains(filter, ignoreCase = true) }
+            .groupBy { Instant.ofEpochMilli(it.updatedAt).atZone(zone).toLocalDate() }
+    }
     val hapticNewChat = rememberHapticClick(UiHapticSignal.Confirm, onNewChat)
     TransientSnackbar(
         message = state.error,
@@ -82,71 +84,108 @@ fun ChatListScreen(
     Scaffold(
         snackbarHost = { SafeSnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = { Text("xAI Chat") },
-                actions = {
-                    IconButton(onClick = hapticOpenImages) {
-                        Icon(Icons.Default.Image, contentDescription = "Изображения")
+            if (searching) {
+                val focus = remember { FocusRequester() }
+                LaunchedEffect(Unit) { focus.requestFocus() }
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(onClick = rememberHapticClick(::closeSearch)) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Закрыть поиск")
+                        }
+                    },
+                    title = {
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            decorationBox = { input ->
+                                Box {
+                                    if (query.isEmpty()) {
+                                        Text("Поиск чатов", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodyLarge)
+                                    }
+                                    input()
+                                }
+                            }
+                        )
+                    },
+                    actions = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Default.Close, "Очистить поиск")
+                            }
+                        }
                     }
-                    IconButton(onClick = hapticOpenVideos) {
-                        Icon(Icons.Default.Movie, contentDescription = "Видео")
+                )
+            } else {
+                TopAppBar(
+                    title = { Text("xAI Chat") },
+                    actions = {
+                        IconButton(onClick = rememberHapticClick { searching = true }) {
+                            Icon(Icons.Default.Search, "Поиск чатов")
+                        }
                     }
-                    IconButton(onClick = hapticOpenRoles) {
-                        Icon(Icons.Default.Psychology, contentDescription = "Роли")
-                    }
-                    IconButton(onClick = hapticOpenBackups) {
-                        Icon(Icons.Default.Backup, contentDescription = "Резервное копирование и восстановление")
-                    }
-                    IconButton(onClick = hapticOpenSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "Настройки")
-                    }
-                }
-            )
+                )
+            }
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = hapticNewChat) {
-                Icon(Icons.Default.Add, contentDescription = "Новый чат")
+            if (!searching) {
+                FloatingActionButton(
+                    onClick = hapticNewChat,
+                    containerColor = MaterialTheme.colorScheme.primary
+                ) {
+                    Icon(Icons.Default.Add, "Новый чат")
+                }
             }
         }
     ) { padding ->
-        if (state.chats.isEmpty()) {
+        if (groups.isEmpty()) {
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(24.dp),
+                modifier = Modifier.fillMaxSize().padding(padding),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Icon(
-                    imageVector = Icons.Default.Tune,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
+                Icon(Icons.AutoMirrored.Filled.Chat, null, tint = MaterialTheme.colorScheme.primary)
                 Text(
-                    text = "Чатов пока нет",
+                    text = if (query.isBlank()) "Чатов пока нет" else "Ничего не найдено",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(top = 12.dp)
                 )
             }
         } else {
+            val dateFormat = remember { DateTimeFormatter.ofPattern("d MMMM yyyy") }
+            val timeFormat = remember(zone) { DateTimeFormatter.ofPattern("HH:mm").withZone(zone) }
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 92.dp)
             ) {
-                items(
-                    items = state.chats,
-                    key = { it.id }
-                ) { chat ->
-                    ChatCard(
-                        chat = chat,
-                        onClick = { onOpenChat(chat.id) },
-                        onDuplicate = { chatPendingDuplication = chat },
-                        onDelete = { chatPendingDeletion = chat }
-                    )
+                groups.forEach { (date, chats) ->
+                    item(key = date.toString()) {
+                        Text(
+                            text = when (date) {
+                                today -> "Сегодня"
+                                today.minusDays(1) -> "Вчера"
+                                else -> date.format(dateFormat)
+                            },
+                            modifier = Modifier.padding(start = 6.dp, top = 14.dp, bottom = 8.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    itemsIndexed(chats, key = { _, chat -> chat.id }) { index, chat ->
+                        ChatRow(
+                            chat = chat,
+                            time = timeFormat.format(Instant.ofEpochMilli(chat.updatedAt)),
+                            first = index == 0,
+                            last = index == chats.lastIndex,
+                            onClick = { onOpenChat(chat.id) },
+                            onDuplicate = { chatPendingDuplication = chat },
+                            onDelete = { chatPendingDeletion = chat }
+                        )
+                    }
                 }
             }
         }
@@ -206,55 +245,70 @@ fun ChatListScreen(
 }
 
 @Composable
-private fun ChatCard(
+private fun ChatRow(
     chat: Chat,
+    time: String,
+    first: Boolean,
+    last: Boolean,
     onClick: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
-    val hapticClick = rememberHapticClick(onClick)
-    val hapticDuplicate = rememberHapticClick(UiHapticSignal.Confirm, onDuplicate)
-    val hapticDelete = rememberHapticClick(UiHapticSignal.Destructive, onDelete)
-
-    Card(
-        onClick = hapticClick,
-        modifier = Modifier.fillMaxWidth()
+    var menuOpen by remember { mutableStateOf(false) }
+    val top = if (first) 20.dp else 0.dp
+    val bottom = if (last) 20.dp else 0.dp
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(top, top, bottom, bottom),
+        color = colors.surfaceContainer
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = chat.title,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2
-                )
-                chat.selectedModelId?.takeIf { it.redirectsToGrok43() }?.let { modelId ->
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable(onClick = rememberHapticClick(onClick))
+                    .heightIn(min = 70.dp).padding(start = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(shape = RoundedCornerShape(14.dp), color = colors.surfaceVariant) {
+                    Icon(Icons.AutoMirrored.Filled.Chat, null, Modifier.padding(10.dp).size(19.dp), tint = colors.primary)
+                }
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Text(chat.title, style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val model = chat.selectedModelId?.takeIf { it.isNotBlank() }?.let {
+                        if (it.redirectsToGrok43()) it else it.replaceFirst("grok-", "Grok ")
+                    }
                     Text(
-                        text = modelId,
+                        text = listOfNotNull(model, time).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
                     )
                 }
-                Text(
-                    text = dateFormat.format(Date(chat.updatedAt)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
+                Box {
+                    IconButton(onClick = rememberHapticClick { menuOpen = true }) {
+                        Icon(Icons.Default.MoreVert, "Действия с чатом «${chat.title}»", tint = colors.onSurfaceVariant)
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Скопировать чат") },
+                            leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
+                            onClick = rememberHapticClick {
+                                menuOpen = false
+                                onDuplicate()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Удалить чат", color = colors.error) },
+                            leadingIcon = { Icon(Icons.Default.Delete, null, tint = colors.error) },
+                            onClick = rememberHapticClick {
+                                menuOpen = false
+                                onDelete()
+                            }
+                        )
+                    }
+                }
             }
-            Spacer(modifier = Modifier.padding(start = 8.dp))
-            IconButton(onClick = hapticDuplicate) {
-                Icon(Icons.Default.ContentCopy, contentDescription = "Скопировать чат")
-            }
-            IconButton(onClick = hapticDelete) {
-                Icon(Icons.Default.Delete, contentDescription = "Удалить чат")
-            }
+            if (!last) HorizontalDivider(Modifier.padding(start = 63.dp, end = 14.dp))
         }
     }
 }

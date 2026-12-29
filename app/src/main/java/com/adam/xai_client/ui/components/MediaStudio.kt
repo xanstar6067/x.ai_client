@@ -97,7 +97,8 @@ internal fun MediaStudioScaffold(
     onBack: () -> Unit,
     content: @Composable (PaddingValues) -> Unit
 ) {
-    BackHandler(enabled = historyOpen) { onHistoryChange(false) }
+    val navigateBack = { if (historyOpen) onHistoryChange(false) else onBack() }
+    BackHandler(onBack = navigateBack)
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         contentWindowInsets = WindowInsets(0),
@@ -107,9 +108,7 @@ internal fun MediaStudioScaffold(
                 TopAppBar(
                     title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = {
-                        IconButton(onClick = rememberHapticClick {
-                            if (historyOpen) onHistoryChange(false) else onBack()
-                        }) {
+                        IconButton(onClick = rememberHapticClick(navigateBack)) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
                         }
                     },

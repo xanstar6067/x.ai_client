@@ -24,11 +24,6 @@ class ChatListScreenTest {
                     onNewChat = {},
                     onDeleteChat = {},
                     onDuplicateChat = {},
-                    onOpenSettings = {},
-                    onOpenRoles = {},
-                    onOpenImages = {},
-                    onOpenVideos = {},
-                    onOpenBackups = {},
                     onErrorShown = {}
                 )
             }
