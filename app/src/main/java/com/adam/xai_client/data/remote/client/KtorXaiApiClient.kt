@@ -5,6 +5,7 @@ import com.adam.xai_client.data.remote.api.ChatStreamDelta
 import com.adam.xai_client.data.remote.api.DownloadedVideo
 import com.adam.xai_client.data.remote.api.ModelCatalog
 import com.adam.xai_client.data.remote.api.RemoteGeneratedVideo
+import com.adam.xai_client.data.remote.api.TokenUsage
 import com.adam.xai_client.data.remote.api.UploadedFile
 import com.adam.xai_client.data.remote.dto.ApiChatMessage
 import com.adam.xai_client.data.remote.dto.ApiMessageAttachmentKind
@@ -95,7 +96,9 @@ class KtorXaiApiClient(
             connectTimeoutMillis = 30_000
             socketTimeoutMillis = 360_000
         }
-    }
+    },
+    private val onUsage: suspend (modelId: String, usage: TokenUsage?, costInUsdTicks: Long?) -> Unit =
+        { _, _, _ -> }
 ) : XaiApiClient {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -193,6 +196,7 @@ class KtorXaiApiClient(
         }
         response.ensureSuccess()
         val completion = response.body<ChatCompletionResponseDto>()
+        onUsage(modelId, completion.usage?.asDomain(), completion.usage?.costInUsdTicks)
         return completion.choices.firstOrNull()?.message?.content.orEmpty()
     }
 
@@ -204,8 +208,8 @@ class KtorXaiApiClient(
         modelSettings: ChatModelSettings,
         promptCacheKey: String?,
         previousResponseId: String?
-    ): Flow<ChatStreamDelta> {
-        return if (previousResponseId != null || modelId.usesResponsesApi() ||
+    ): Flow<ChatStreamDelta> = flow {
+        val response = if (previousResponseId != null || modelId.usesResponsesApi() ||
             modelSettings.webSearchEnabled || messages.requiresResponsesApi()
         ) {
             streamResponsesRequest(
@@ -227,6 +231,16 @@ class KtorXaiApiClient(
                 promptCacheKey = promptCacheKey
             )
         }
+        var usage: TokenUsage? = null
+        var costInUsdTicks: Long? = null
+        response.collect { delta ->
+            delta.tokenUsage?.let {
+                usage = it
+                it.costInUsdTicks?.let { cost -> costInUsdTicks = cost }
+            }
+            emit(delta)
+        }
+        onUsage(modelId, usage, costInUsdTicks)
     }
 
     override suspend fun uploadFile(
@@ -305,6 +319,9 @@ class KtorXaiApiClient(
         val body = response.body<ImageResponseDto>()
         val imageData = body.data.firstOrNull()
             ?: throw XaiApiException(200, "Image API did not return image data.")
+        if (imageData.b64Json != null || imageData.url != null) {
+            onUsage(options.modelId, null, body.usage?.costInUsdTicks)
+        }
         imageData.b64Json?.let { base64 ->
             return GeneratedImage(
                 bytes = Base64.getDecoder().decode(base64),
@@ -392,6 +409,7 @@ class KtorXaiApiClient(
                     val video = status.video
                     val url = video?.url
                         ?: throw XaiApiException(200, "Video API did not return a video URL.")
+                    onUsage(options.modelId, null, status.usage?.costInUsdTicks)
                     return RemoteGeneratedVideo(
                         url = url,
                         durationSeconds = video.duration,
@@ -465,7 +483,9 @@ class KtorXaiApiClient(
             setBody(request)
         }
         response.ensureSuccess(request.debugShape())
-        return response.body<ResponsesResponseDto>().outputTextContent()
+        val completion = response.body<ResponsesResponseDto>()
+        onUsage(modelId, completion.usage?.asDomain(), completion.usage?.costInUsdTicks)
+        return completion.outputTextContent()
     }
 
     private fun streamChatCompletionsRequest(

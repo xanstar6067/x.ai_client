@@ -20,7 +20,7 @@ import com.adam.xai_client.domain.model.MessageUsage
 import com.adam.xai_client.domain.model.MessageRole
 import com.adam.xai_client.domain.model.asPrompt
 import com.adam.xai_client.domain.model.withCompactedContext
-import com.adam.xai_client.domain.model.estimatedTokenUsageCostMicros
+import com.adam.xai_client.domain.model.estimatedTokenUsageCostMicrosOrNull
 import com.adam.xai_client.domain.model.withChatTokenPricing
 import com.adam.xai_client.domain.token.TokenCounter
 import kotlinx.coroutines.Dispatchers
@@ -405,9 +405,7 @@ internal fun TokenUsage.toMessageUsage(reportedTicks: Long?, model: AiModel?): M
         reasoningTokens = reasoningTokens,
         imageTokens = imageTokens,
         costInUsdTicks = reportedTicks,
-        estimatedCostMicros = if (reportedTicks == null && model != null &&
-            (model.promptTextTokenPrice != null || model.completionTextTokenPrice != null)
-        ) {
-            estimatedTokenUsageCostMicros(promptTokens, completionTokens, cachedTokens, imageTokens, model)
+        estimatedCostMicros = if (reportedTicks == null) {
+            estimatedTokenUsageCostMicrosOrNull(promptTokens, completionTokens, cachedTokens, imageTokens, model)
         } else null
     )

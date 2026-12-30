@@ -15,6 +15,7 @@ import com.adam.xai_client.data.repository.ImageRepository
 import com.adam.xai_client.data.repository.ModelRepository
 import com.adam.xai_client.data.repository.RoleRepository
 import com.adam.xai_client.data.repository.SettingsRepository
+import com.adam.xai_client.data.repository.UsageRepository
 import com.adam.xai_client.data.repository.VideoRepository
 import com.adam.xai_client.domain.token.TokenCounter
 import com.adam.xai_client.domain.usecase.GenerateChatTitleUseCase
@@ -47,14 +48,16 @@ class AppContainer(context: Context) {
         AppDatabase.MIGRATION_16_17,
         AppDatabase.MIGRATION_17_18,
         AppDatabase.MIGRATION_18_19,
-        AppDatabase.MIGRATION_19_20
+        AppDatabase.MIGRATION_19_20,
+        AppDatabase.MIGRATION_20_21
     ).build()
 
     val settingsRepository: SettingsRepository = SettingsRepository(
         SettingsDataStore(appContext)
     )
 
-    val apiClient: XaiApiClient = KtorXaiApiClient()
+    internal val usageRepository = UsageRepository(database)
+    val apiClient: XaiApiClient = KtorXaiApiClient(onUsage = usageRepository::record)
 
     val tokenCounter: TokenCounter = TokenCounter()
 

@@ -72,6 +72,17 @@ fun estimatedPromptCostMicros(
     model: AiModel?
 ): Long = tokensCostMicros(promptTokens, model?.withLongContextPricing(promptTokens)?.promptTextTokenPrice)
 
+internal fun estimatedTokenUsageCostMicrosOrNull(
+    promptTokens: Int,
+    completionTokens: Int,
+    cachedTokens: Int,
+    imageTokens: Int,
+    model: AiModel?
+): Long? {
+    if (model?.promptTextTokenPrice == null && model?.completionTextTokenPrice == null) return null
+    return estimatedTokenUsageCostMicros(promptTokens, completionTokens, cachedTokens, imageTokens, model)
+}
+
 fun AiModel.withChatTokenPricing(requestModelId: String): AiModel =
     (if (requestModelId.redirectsToGrok43()) AiModel(id = GROK_43_MODEL_ID) else this)
         .withKnownTokenPricingFallback()

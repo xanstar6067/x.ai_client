@@ -36,7 +36,7 @@ class KtorXaiApiClientTest {
 
             data: {"type":"response.output_text.delta","delta":"Hello"}
 
-            data: {"type":"response.completed","response":{"id":"finished","usage":{"cost_in_usd_ticks":12000}}}
+            data: {"type":"response.completed","response":{"id":"finished","usage":{"total_tokens":8,"cost_in_usd_ticks":12000}}}
 
             data: {"type":"error","message":"Event after completion"}
         """.trimIndent()
@@ -49,11 +49,16 @@ class KtorXaiApiClientTest {
             assertFalse("stream_options" in body)
             200 to events
         }.use { client ->
-            val output = KtorXaiApiClient(client).streamText().toList()
+            val recorded = mutableListOf<Triple<String, Int?, Long?>>()
+            val api = KtorXaiApiClient(client) { modelId, usage, cost ->
+                recorded.add(Triple(modelId, usage?.totalTokens, cost))
+            }
+            val output = api.streamText().toList()
             assertEquals(2, output.size)
             assertEquals(ChatStreamDelta(content = "Hello"), output.first())
             assertEquals("finished", output.last().responseId)
             assertEquals(12_000L, output.last().tokenUsage?.costInUsdTicks)
+            assertEquals(listOf(Triple("grok-4.7", 8, 12_000L)), recorded)
         }
     }
 
@@ -85,8 +90,9 @@ class KtorXaiApiClientTest {
                 200 to events
             }.use { client ->
                 val output = mutableListOf<ChatStreamDelta>()
+                val api = KtorXaiApiClient(client) { _, _, _ -> error("Incomplete request was recorded") }
                 val failure = runCatching {
-                    KtorXaiApiClient(client).streamText("grok-3").toList(output)
+                    api.streamText("grok-3").toList(output)
                 }.exceptionOrNull()
                 assertEquals("partial", output.first().content)
                 assertTrue(failure is XaiApiException)
@@ -122,6 +128,32 @@ class KtorXaiApiClientTest {
         }
     }
 
+    @Test
+    fun `Non streaming text requests record reported tokens and zero cost`() = runBlocking {
+        val recorded = mutableListOf<Triple<String, Int?, Long?>>()
+        mockClient { request ->
+            when (request.url.encodedPath) {
+                "/v1/responses" -> 200 to
+                    """{"output_text":"OK","usage":{"total_tokens":6,"cost_in_usd_ticks":0}}"""
+                "/v1/chat/completions" -> 200 to
+                    """{"choices":[{"message":{"content":"OK"}}],"usage":{"total_tokens":7,"cost_in_usd_ticks":0}}"""
+                else -> error("Unexpected request to ${request.url}")
+            }
+        }.use { client ->
+            val api = KtorXaiApiClient(client) { modelId, usage, cost ->
+                recorded.add(Triple(modelId, usage?.totalTokens, cost))
+            }
+            for (modelId in listOf("grok-4.7", "grok-3")) {
+                val reply = api.sendChatRequest(
+                    "test", "https://example.test/v1", modelId,
+                    listOf(ApiChatMessage(role = "user", content = "Hi"))
+                )
+                assertEquals("OK", reply)
+            }
+        }
+        assertEquals(listOf(Triple("grok-4.7", 6, 0L), Triple("grok-3", 7, 0L)), recorded)
+    }
+
     private fun KtorXaiApiClient.streamText(model: String = "grok-4.7") = streamChatRequest(
         apiKey = "test",
         baseUrl = "https://example.test/v1",
@@ -141,7 +173,11 @@ class KtorXaiApiClientTest {
                 else -> 200 to """{"data":[{"b64_json":"AA=="}]}"""
             }
         }.use { client ->
-            val api = KtorXaiApiClient(client)
+            val recorded = mutableListOf<Pair<String, Long?>>()
+            val api = KtorXaiApiClient(client) { modelId, usage, cost ->
+                assertNull(usage)
+                recorded.add(modelId to cost)
+            }
             val options = ImageGenerationOptions(
                 modelId = "grok-imagine-image-2.0",
                 prompt = "A landscape",
@@ -156,6 +192,14 @@ class KtorXaiApiClientTest {
             assertEquals(400_000_000L, generation.costInUsdTicks)
             assertEquals(0L, edit.costInUsdTicks)
             assertNull(legacy.costInUsdTicks)
+            assertEquals(
+                listOf(
+                    "grok-imagine-image-2.0" to 400_000_000L,
+                    "grok-imagine-image-2.0" to 0L,
+                    "grok-imagine-image" to null
+                ),
+                recorded
+            )
         }
 
         assertEquals(
@@ -191,12 +235,18 @@ class KtorXaiApiClientTest {
                 else -> error("Unexpected request to ${request.url}")
             }
         }.use { client ->
-            val result = KtorXaiApiClient(client).generateVideo(
+            val recorded = mutableListOf<Pair<String, Long?>>()
+            val api = KtorXaiApiClient(client) { modelId, usage, cost ->
+                assertNull(usage)
+                recorded.add(modelId to cost)
+            }
+            val result = api.generateVideo(
                 "test", "https://example.test/v1",
                 VideoGenerationOptions(modelId = "grok-imagine-video-1.5", prompt = "Ocean")
             ) {}
             assertEquals("video-1", result.requestId)
             assertEquals(2_500_000_000L, result.costInUsdTicks)
+            assertEquals(listOf("grok-imagine-video-1.5" to 2_500_000_000L), recorded)
         }
     }
 

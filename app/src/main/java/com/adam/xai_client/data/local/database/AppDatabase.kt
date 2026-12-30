@@ -15,6 +15,7 @@ import com.adam.xai_client.data.local.dao.ImageChatDao
 import com.adam.xai_client.data.local.dao.ImageMessageDao
 import com.adam.xai_client.data.local.dao.MessageDao
 import com.adam.xai_client.data.local.dao.ModelRoleDao
+import com.adam.xai_client.data.local.dao.UsageDao
 import com.adam.xai_client.data.local.dao.VideoChatDao
 import com.adam.xai_client.data.local.dao.VideoMessageDao
 import com.adam.xai_client.data.local.entity.AiModelEntity
@@ -28,6 +29,7 @@ import com.adam.xai_client.data.local.entity.ImageChatEntity
 import com.adam.xai_client.data.local.entity.ImageMessageEntity
 import com.adam.xai_client.data.local.entity.MessageEntity
 import com.adam.xai_client.data.local.entity.ModelRoleEntity
+import com.adam.xai_client.data.local.entity.UsageEntryEntity
 import com.adam.xai_client.data.local.entity.VideoChatEntity
 import com.adam.xai_client.data.local.entity.VideoMessageEntity
 
@@ -45,9 +47,10 @@ import com.adam.xai_client.data.local.entity.VideoMessageEntity
         CharacterCardEntity::class,
         ChatCharacterEntity::class,
         CompactionPromptEntity::class,
-        ChatCompactionEntity::class
+        ChatCompactionEntity::class,
+        UsageEntryEntity::class
     ],
-    version = 20,
+    version = 21,
     exportSchema = true
 )
 @TypeConverters(RoomConverters::class)
@@ -64,6 +67,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun imageMessageDao(): ImageMessageDao
     abstract fun videoChatDao(): VideoChatDao
     abstract fun videoMessageDao(): VideoMessageDao
+    abstract fun usageDao(): UsageDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -355,6 +359,10 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX index_chat_compactions_chatId ON chat_compactions(chatId)")
                 db.execSQL("CREATE INDEX index_chat_compactions_boundaryMessageId ON chat_compactions(boundaryMessageId)")
             }
+        }
+
+        val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) = db.createUsageHistory()
         }
 
         private fun SupportSQLiteDatabase.hasColumn(tableName: String, columnName: String): Boolean {

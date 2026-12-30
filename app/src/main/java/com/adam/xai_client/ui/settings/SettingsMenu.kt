@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Summarize
@@ -38,6 +39,7 @@ internal fun SettingsMenu(
     onOpenCharacters: () -> Unit,
     onOpenCompactionPrompts: () -> Unit,
     onOpenPricing: () -> Unit,
+    onOpenUsage: () -> Unit,
     onOpenBackups: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -50,6 +52,7 @@ internal fun SettingsMenu(
                     SettingsLink("Персонажи", Icons.Default.Groups, onOpenCharacters)
                     SettingsLink("Промпты сжатия", Icons.Default.Summarize, onOpenCompactionPrompts)
                     SettingsLink("Тарифы", Icons.Default.AttachMoney, onOpenPricing)
+                    SettingsLink("Использование", Icons.Default.BarChart, onOpenUsage)
                     SettingsLink("Резервные копии", Icons.Default.Backup, onOpenBackups)
                     SettingsLink("Настройки приложения", Icons.Default.Settings, onOpenSettings)
                 }

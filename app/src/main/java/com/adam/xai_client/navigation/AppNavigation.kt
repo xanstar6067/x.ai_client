@@ -55,6 +55,8 @@ import com.adam.xai_client.ui.compaction.CompactionPromptsScreen
 import com.adam.xai_client.ui.roles.RolesViewModel
 import com.adam.xai_client.ui.settings.SettingsScreen
 import com.adam.xai_client.ui.settings.SettingsViewModel
+import com.adam.xai_client.ui.usage.UsageScreen
+import com.adam.xai_client.ui.usage.UsageViewModel
 import com.adam.xai_client.ui.videos.VideoGenerationScreen
 import com.adam.xai_client.ui.videos.VideoGenerationViewModel
 
@@ -248,6 +250,7 @@ fun XaiChatNavHost(container: AppContainer, onExit: () -> Unit) {
                         onOpenCharacters = { navController.navigate(Screen.Characters.route) },
                         onOpenCompactionPrompts = { navController.navigate(Screen.CompactionPrompts.route) },
                         onOpenPricing = { navController.navigate(Screen.Pricing.route) },
+                        onOpenUsage = { navController.navigate(Screen.Usage.route) },
                         onOpenBackups = { navController.navigate(Screen.Backups.route) },
                         onOpenSettings = { navController.navigate(Screen.Settings.route) }
                     )
@@ -309,6 +312,12 @@ fun XaiChatNavHost(container: AppContainer, onExit: () -> Unit) {
                         onBack = { navController.popBackStack() },
                         onMessageShown = viewModel::clearTransientMessages
                     )
+                }
+
+                composable(Screen.Usage.route) {
+                    val viewModel: UsageViewModel = viewModel(factory = UsageViewModel.factory(container))
+                    val state by viewModel.uiState.collectAsStateWithLifecycle()
+                    UsageScreen(state = state, onBack = { navController.popBackStack() })
                 }
 
                 composable(Screen.Roles.route) {
@@ -425,6 +434,7 @@ private sealed class Screen(val route: String) {
     data object Settings : Screen("settings")
     data object Models : Screen("models")
     data object Pricing : Screen("pricing")
+    data object Usage : Screen("usage")
     data object Roles : Screen("roles")
     data object Characters : Screen("characters")
     data object CompactionPrompts : Screen("compaction_prompts")
